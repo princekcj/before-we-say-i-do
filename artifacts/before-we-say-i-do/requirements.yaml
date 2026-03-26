@@ -1,0 +1,15 @@
+packages:
+  "framer-motion": "For elegant page transitions and smooth UI animations"
+  "lucide-react": "For beautiful consistent iconography"
+  "clsx": "For conditional class names in UI components"
+  "tailwind-merge": "For merging tailwind classes in UI components"
+
+images:
+  - path: "artifacts/before-we-say-i-do/public/images/hero-bg.png"
+    description: "Abstract soft focus macro photography of silk ribbons and warm light, cream and soft gold tones, extremely elegant, minimal, lots of negative space, premium luxury feel"
+    aspect_ratio: "16:9"
+
+notes:
+  - "Using provided @workspace/api-client-react hooks for all API calls."
+  - "Using Web Speech API for voice dictation features."
+  - "Using local storage to persist the current active session ID so couples can return to their session."

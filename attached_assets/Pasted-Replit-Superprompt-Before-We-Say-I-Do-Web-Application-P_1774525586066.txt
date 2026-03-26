@@ -1,0 +1,185 @@
+Replit Superprompt: "Before We Say I Do" Web Application
+
+Project Title
+
+"Before We Say I Do" - Interactive Premarital Experience Web App
+
+Project Goal
+
+Develop a premium, interactive Progressive Web Application (PWA) on Replit that digitizes the "Before We Say I Do" premarital card experience. The application will allow couples to engage with curated questions, submit their answers via text or voice recording, and upon completion, receive a sentiment analysis, a humorous pop culture couple comparison, and personalized suggestions for fostering deeper connection, all powered by the Claude API. The application must be built using HTML, CSS, and JavaScript, ensuring a responsive, elegant, and user-friendly experience.
+
+Core Features & Functionality
+
+1. User Onboarding & Session Management
+
+•
+Welcome Screen: A visually appealing landing page reflecting the "Before We Say I Do" brand aesthetic (cream, gold, charcoal). Includes a brief introduction to the game and a "Start Session" button.
+
+•
+Couple Identification: Simple input for two participants (e.g., "Partner 1 Name," "Partner 2 Name") to personalize the experience. No user accounts or complex login required for the MVP.
+
+•
+Session Progress: The application should track which questions have been answered within a session, allowing couples to pause and resume.
+
+2. Interactive Question & Answer Interface
+
+•
+Question Display: Present one question at a time, clearly displaying the category, main question, and "Go Deeper" prompt.
+
+•
+Dynamic Question Loading: Questions will be loaded from an external questions.json file. The application should iterate through these questions sequentially.
+
+•
+Input Options: For each question, provide two distinct input methods for each partner:
+
+•
+Text Input: A multi-line text area for typing responses.
+
+•
+Voice Recording: A button to initiate and stop voice recording, transcribing the audio to text using the Web Speech API (SpeechRecognition).
+
+
+
+•
+Partner-Specific Input: Ensure each partner can submit their own answer to each question independently.
+
+•
+Navigation: "Next Question" and "Previous Question" buttons. A "Submit Session" button when all questions are completed.
+
+3. JSON-Based Question Management
+
+•
+questions.json Structure: The application must read questions from a questions.json file with the following structure:
+
+JSON
+
+
+[
+  {
+    "category": "COMMUNICATION",
+    "question": "How do you feel most heard?",
+    "deeper": "What makes you feel ignored?"
+  },
+  {
+    "category": "FINANCES",
+    "question": "What does financial security mean to you?",
+    "deeper": "How much do we need in savings to feel safe?"
+  }
+  // ... more questions
+]
+
+
+
+
+
+•
+Easy Updatability: The design should allow for easy modification and expansion of questions by simply editing the questions.json file without requiring code changes.
+
+4. Claude API Integration (Post-Completion Analysis)
+
+•
+API Endpoint: After a session is completed, the collected text responses from both partners will be sent to a backend endpoint (which will then call the Claude API).
+
+•
+Analysis Request: The Claude API prompt should instruct it to perform the following:
+
+•
+Sentiment Analysis: Analyze the overall sentiment of each partner's responses and the collective sentiment of the couple (e.g., positive, neutral, areas of tension).
+
+•
+Pop Culture Couple Comparison: Based on their responses, identify a funny, relatable pop culture couple (e.g., Monica & Chandler from Friends, Jim & Pam from The Office, Homer & Marge Simpson) that the users are most like, providing a brief, humorous justification.
+
+•
+Personalized Connection Suggestions: Offer 2-3 actionable, faith-aligned suggestions to bring the couple closer, based on their responses and identified areas for growth.
+
+
+
+•
+Backend Requirement: A simple Node.js/Express.js or Python/Flask backend will be needed to securely handle the Claude API key and process requests from the frontend. This backend should expose a single endpoint for the frontend to send session data.
+
+5. Progressive Web App (PWA) Capabilities
+
+•
+Offline Access: Implement a Service Worker to cache essential assets, allowing the application to function offline.
+
+•
+Installability: Provide a manifest.json file to enable users to install the app to their home screen on mobile and desktop.
+
+•
+Responsive Design: Ensure the application is fully responsive and optimized for various screen sizes (mobile, tablet, desktop).
+
+Technical Stack
+
+•
+Frontend: HTML5, CSS3, JavaScript (Vanilla JS or a lightweight framework like Alpine.js if necessary for reactivity).
+
+•
+Backend: Python with Flask.
+
+•
+APIs: Web Speech API (for voice-to-text), Claude API (via backend).
+
+•
+Styling: Custom CSS, adhering to the premium brand aesthetic (cream, gold, charcoal palette; elegant typography).
+
+User Interface (UI) / User Experience (UX) Guidelines
+
+•
+Aesthetic Consistency: Maintain the elegant, minimalist, and premium visual identity of "Before We Say I Do" throughout the application.
+
+•
+Intuitive Flow: The user journey should be clear and straightforward, minimizing cognitive load.
+
+•
+Feedback: Provide clear visual and auditory feedback for actions (e.g., recording status, submission success).
+
+•
+Accessibility: Ensure the application is accessible to users with varying abilities.
+
+Replit Specifics
+
+•
+The project should be a single Replit workspace containing both the frontend and backend components.
+
+•
+Environment variables should be used for the Claude API key.
+
+•
+The questions.json file should be easily accessible and editable within the Replit environment.
+
+Deliverables
+
+1.
+A fully functional "Before We Say I Do" PWA hosted on Replit.
+
+2.
+A README.md file detailing how to run the application, how to modify questions.json, and instructions for setting up the Claude API key.
+
+3.
+Clean, well-commented code for both frontend and backend.
+
+4.
+A questions.json file pre-populated with at least 5 questions from the "Before We Say I Do" deck.
+
+Evaluation Criteria
+
+•
+Completeness: All core features implemented (text/voice input, JSON questions, Claude API integration, PWA).
+
+•
+Functionality: Application runs without errors, all features work as described.
+
+•
+Design & UX: Adherence to brand aesthetic, responsiveness, and intuitive user flow.
+
+•
+Code Quality: Clean, organized, and maintainable code.
+
+•
+Innovation: Creative implementation of the pop culture couple comparison and connection suggestions.
+
+This superprompt provides a comprehensive blueprint for developing the "Before We Say I Do" web application on Replit, ensuring all critical requirements are met while maintaining the brand's premium identity.
+
+
+
+

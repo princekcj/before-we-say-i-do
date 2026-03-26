@@ -1,15 +1,18 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Before We Say I Do - API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: sessions
+    description: Session management for couples
+  - name: analysis
+    description: AI analysis of session responses
 paths:
   /healthz:
     get:
@@ -24,6 +27,137 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /sessions:
+    post:
+      operationId: createSession
+      tags: [sessions]
+      summary: Create a new couple session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionBody"
+      responses:
+        "201":
+          description: Created session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+  /sessions/{id}:
+    get:
+      operationId: getSession
+      tags: [sessions]
+      summary: Get session with all answers
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionWithAnswers"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateSession
+      tags: [sessions]
+      summary: Update session progress
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSessionBody"
+      responses:
+        "200":
+          description: Updated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /sessions/{id}/answers:
+    post:
+      operationId: saveAnswer
+      tags: [sessions]
+      summary: Save or update a partner's answer for a question
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAnswerBody"
+      responses:
+        "200":
+          description: Saved answer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Answer"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /sessions/{id}/analyze:
+    post:
+      operationId: analyzeSession
+      tags: [analysis]
+      summary: Run AI analysis on completed session answers
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Analysis results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalysisResult"
+        "400":
+          description: Session not ready for analysis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +167,191 @@ components:
           type: string
       required:
         - status
-
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+    CreateSessionBody:
+      type: object
+      properties:
+        partner1Name:
+          type: string
+        partner2Name:
+          type: string
+      required:
+        - partner1Name
+        - partner2Name
+    UpdateSessionBody:
+      type: object
+      properties:
+        currentQuestionIndex:
+          type: integer
+        completed:
+          type: boolean
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+        partner1Name:
+          type: string
+        partner2Name:
+          type: string
+        currentQuestionIndex:
+          type: integer
+        completed:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - partner1Name
+        - partner2Name
+        - currentQuestionIndex
+        - completed
+        - createdAt
+        - updatedAt
+    SaveAnswerBody:
+      type: object
+      properties:
+        questionIndex:
+          type: integer
+        partner:
+          type: string
+          enum: [partner1, partner2]
+        answerText:
+          type: string
+      required:
+        - questionIndex
+        - partner
+        - answerText
+    Answer:
+      type: object
+      properties:
+        id:
+          type: integer
+        sessionId:
+          type: string
+        questionIndex:
+          type: integer
+        partner:
+          type: string
+        answerText:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - sessionId
+        - questionIndex
+        - partner
+        - answerText
+        - createdAt
+    SessionWithAnswers:
+      type: object
+      properties:
+        id:
+          type: string
+        partner1Name:
+          type: string
+        partner2Name:
+          type: string
+        currentQuestionIndex:
+          type: integer
+        completed:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        answers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Answer"
+        analysis:
+          type: ["object", "null"]
+          properties:
+            id:
+              type: integer
+            sessionId:
+              type: string
+            partner1Sentiment:
+              type: string
+            partner2Sentiment:
+              type: string
+            coupleSentiment:
+              type: string
+            popCultureCouple:
+              type: string
+            popCultureJustification:
+              type: string
+            connectionSuggestions:
+              type: array
+              items:
+                type: string
+            createdAt:
+              type: string
+              format: date-time
+          required:
+            - id
+            - sessionId
+            - partner1Sentiment
+            - partner2Sentiment
+            - coupleSentiment
+            - popCultureCouple
+            - popCultureJustification
+            - connectionSuggestions
+            - createdAt
+      required:
+        - id
+        - partner1Name
+        - partner2Name
+        - currentQuestionIndex
+        - completed
+        - createdAt
+        - updatedAt
+        - answers
+    AnalysisResult:
+      type: object
+      properties:
+        id:
+          type: integer
+        sessionId:
+          type: string
+        partner1Sentiment:
+          type: string
+        partner2Sentiment:
+          type: string
+        coupleSentiment:
+          type: string
+        popCultureCouple:
+          type: string
+        popCultureJustification:
+          type: string
+        connectionSuggestions:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - sessionId
+        - partner1Sentiment
+        - partner2Sentiment
+        - coupleSentiment
+        - popCultureCouple
+        - popCultureJustification
+        - connectionSuggestions
+        - createdAt

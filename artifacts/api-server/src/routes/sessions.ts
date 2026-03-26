@@ -1,0 +1,251 @@
+import { Router, type IRouter } from "express";
+import { eq, and } from "drizzle-orm";
+import { randomUUID } from "crypto";
+import { db, sessionsTable, answersTable, analysisTable } from "@workspace/db";
+import {
+  CreateSessionBody,
+  UpdateSessionBody,
+  SaveAnswerBody,
+  GetSessionParams,
+  UpdateSessionParams,
+  SaveAnswerParams,
+  AnalyzeSessionParams,
+} from "@workspace/api-zod";
+import { anthropic } from "@workspace/integrations-anthropic-ai";
+
+const router: IRouter = Router();
+
+router.post("/sessions", async (req, res): Promise<void> => {
+  const parsed = CreateSessionBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const id = randomUUID();
+  const [session] = await db
+    .insert(sessionsTable)
+    .values({ id, ...parsed.data })
+    .returning();
+
+  res.status(201).json(session);
+});
+
+router.get("/sessions/:id", async (req, res): Promise<void> => {
+  const params = GetSessionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessionsTable)
+    .where(eq(sessionsTable.id, params.data.id));
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+
+  const answers = await db
+    .select()
+    .from(answersTable)
+    .where(eq(answersTable.sessionId, session.id));
+
+  const [analysis] = await db
+    .select()
+    .from(analysisTable)
+    .where(eq(analysisTable.sessionId, session.id));
+
+  res.json({ ...session, answers, analysis: analysis ?? null });
+});
+
+router.patch("/sessions/:id", async (req, res): Promise<void> => {
+  const params = UpdateSessionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+
+  const parsed = UpdateSessionBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const [session] = await db
+    .update(sessionsTable)
+    .set({ ...parsed.data, updatedAt: new Date() })
+    .where(eq(sessionsTable.id, params.data.id))
+    .returning();
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+
+  res.json(session);
+});
+
+router.post("/sessions/:id/answers", async (req, res): Promise<void> => {
+  const params = SaveAnswerParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+
+  const parsed = SaveAnswerBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessionsTable)
+    .where(eq(sessionsTable.id, params.data.id));
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+
+  const [existing] = await db
+    .select()
+    .from(answersTable)
+    .where(
+      and(
+        eq(answersTable.sessionId, params.data.id),
+        eq(answersTable.questionIndex, parsed.data.questionIndex),
+        eq(answersTable.partner, parsed.data.partner),
+      )
+    );
+
+  let answer;
+  if (existing) {
+    [answer] = await db
+      .update(answersTable)
+      .set({ answerText: parsed.data.answerText })
+      .where(eq(answersTable.id, existing.id))
+      .returning();
+  } else {
+    [answer] = await db
+      .insert(answersTable)
+      .values({ sessionId: params.data.id, ...parsed.data })
+      .returning();
+  }
+
+  res.json(answer);
+});
+
+router.post("/sessions/:id/analyze", async (req, res): Promise<void> => {
+  const params = AnalyzeSessionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessionsTable)
+    .where(eq(sessionsTable.id, params.data.id));
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+
+  const answers = await db
+    .select()
+    .from(answersTable)
+    .where(eq(answersTable.sessionId, session.id));
+
+  if (answers.length === 0) {
+    res.status(400).json({ error: "No answers to analyze" });
+    return;
+  }
+
+  const partner1Answers = answers.filter((a) => a.partner === "partner1");
+  const partner2Answers = answers.filter((a) => a.partner === "partner2");
+
+  const formatAnswers = (partnerAnswers: typeof answers, partnerName: string) => {
+    return partnerAnswers
+      .map((a) => `Q${a.questionIndex + 1}: ${a.answerText}`)
+      .join("\n");
+  };
+
+  const prompt = `You are analyzing responses from a couple doing a premarital questionnaire called "Before We Say I Do". 
+
+${session.partner1Name}'s answers:
+${formatAnswers(partner1Answers, session.partner1Name)}
+
+${session.partner2Name}'s answers:
+${formatAnswers(partner2Answers, session.partner2Name)}
+
+Please analyze their responses and provide the following in valid JSON format (no markdown, just raw JSON):
+{
+  "partner1Sentiment": "A 2-3 sentence analysis of ${session.partner1Name}'s overall emotional tone and themes in their responses",
+  "partner2Sentiment": "A 2-3 sentence analysis of ${session.partner2Name}'s overall emotional tone and themes in their responses",
+  "coupleSentiment": "A 2-3 sentence analysis of their compatibility and collective dynamic based on their responses together",
+  "popCultureCouple": "Name of a specific pop culture couple they most resemble (e.g. 'Jim & Pam from The Office', 'Monica & Chandler from Friends')",
+  "popCultureJustification": "A funny, warm 2-3 sentence explanation of why they're like this pop culture couple, based on their actual responses",
+  "connectionSuggestions": [
+    "First actionable, faith-aligned suggestion for deepening their connection based on their responses",
+    "Second actionable suggestion",
+    "Third actionable suggestion"
+  ]
+}`;
+
+  const message = await anthropic.messages.create({
+    model: "claude-sonnet-4-6",
+    max_tokens: 8192,
+    messages: [{ role: "user", content: prompt }],
+  });
+
+  const content = message.content[0];
+  if (content.type !== "text") {
+    res.status(500).json({ error: "Unexpected AI response format" });
+    return;
+  }
+
+  let analysisData: {
+    partner1Sentiment: string;
+    partner2Sentiment: string;
+    coupleSentiment: string;
+    popCultureCouple: string;
+    popCultureJustification: string;
+    connectionSuggestions: string[];
+  };
+
+  try {
+    const jsonText = content.text.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+    analysisData = JSON.parse(jsonText);
+  } catch {
+    res.status(500).json({ error: "Failed to parse AI analysis" });
+    return;
+  }
+
+  const [existing] = await db
+    .select()
+    .from(analysisTable)
+    .where(eq(analysisTable.sessionId, session.id));
+
+  let analysis;
+  if (existing) {
+    [analysis] = await db
+      .update(analysisTable)
+      .set(analysisData)
+      .where(eq(analysisTable.id, existing.id))
+      .returning();
+  } else {
+    [analysis] = await db
+      .insert(analysisTable)
+      .values({ sessionId: session.id, ...analysisData })
+      .returning();
+  }
+
+  res.json(analysis);
+});
+
+export default router;
