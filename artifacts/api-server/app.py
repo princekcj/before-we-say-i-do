@@ -1,0 +1,338 @@
+import os
+import json
+import uuid
+import re
+from datetime import datetime, timezone
+
+import psycopg2
+import psycopg2.extras
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+import anthropic
+
+app = Flask(__name__)
+CORS(app)
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
+AI_API_KEY = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_API_KEY", "dummy")
+
+anthropic_client = anthropic.Anthropic(
+    api_key=AI_API_KEY,
+    base_url=AI_BASE_URL,
+)
+
+
+def get_db():
+    return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+
+
+def serialize(row):
+    if row is None:
+        return None
+    d = dict(row)
+    for k, v in d.items():
+        if isinstance(v, datetime):
+            d[k] = v.isoformat()
+    return d
+
+
+# ── Health ────────────────────────────────────────────────────────────────────
+
+@app.get("/api/healthz")
+def health_check():
+    return jsonify({"status": "ok"})
+
+
+# ── Sessions ──────────────────────────────────────────────────────────────────
+
+@app.post("/api/sessions")
+def create_session():
+    body = request.get_json()
+    partner1 = body.get("partner1Name", "").strip()
+    partner2 = body.get("partner2Name", "").strip()
+    if not partner1 or not partner2:
+        return jsonify({"error": "partner1Name and partner2Name are required"}), 400
+
+    session_id = str(uuid.uuid4())
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO sessions (id, partner1_name, partner2_name,
+                    current_question_index, completed, created_at, updated_at)
+                VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
+                RETURNING *
+                """,
+                (session_id, partner1, partner2),
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    return jsonify(format_session(row)), 201
+
+
+@app.get("/api/sessions/<session_id>")
+def get_session(session_id):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM sessions WHERE id = %s", (session_id,))
+            session = cur.fetchone()
+            if not session:
+                return jsonify({"error": "Session not found"}), 404
+
+            cur.execute(
+                "SELECT * FROM answers WHERE session_id = %s ORDER BY question_index, partner",
+                (session_id,),
+            )
+            answers = cur.fetchall()
+
+            cur.execute("SELECT * FROM analysis WHERE session_id = %s", (session_id,))
+            analysis = cur.fetchone()
+    finally:
+        conn.close()
+
+    result = format_session(session)
+    result["answers"] = [format_answer(a) for a in answers]
+    result["analysis"] = format_analysis(analysis) if analysis else None
+    return jsonify(result)
+
+
+@app.patch("/api/sessions/<session_id>")
+def update_session(session_id):
+    body = request.get_json()
+    updates = {}
+    if "currentQuestionIndex" in body:
+        updates["current_question_index"] = int(body["currentQuestionIndex"])
+    if "completed" in body:
+        updates["completed"] = bool(body["completed"])
+
+    if not updates:
+        return jsonify({"error": "Nothing to update"}), 400
+
+    set_clause = ", ".join(f"{k} = %s" for k in updates)
+    values = list(updates.values()) + [session_id]
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE sessions SET {set_clause}, updated_at = NOW() WHERE id = %s RETURNING *",
+                values,
+            )
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"error": "Session not found"}), 404
+    finally:
+        conn.close()
+
+    return jsonify(format_session(row))
+
+
+# ── Answers ───────────────────────────────────────────────────────────────────
+
+@app.post("/api/sessions/<session_id>/answers")
+def save_answer(session_id):
+    body = request.get_json()
+    question_index = body.get("questionIndex")
+    partner = body.get("partner")
+    answer_text = body.get("answerText", "").strip()
+
+    if question_index is None or partner not in ("partner1", "partner2") or not answer_text:
+        return jsonify({"error": "questionIndex, partner, and answerText are required"}), 400
+
+    conn = get_db()
+    try:
+        # Check session exists
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM sessions WHERE id = %s", (session_id,))
+            if not cur.fetchone():
+                return jsonify({"error": "Session not found"}), 404
+
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id FROM answers
+                WHERE session_id = %s AND question_index = %s AND partner = %s
+                """,
+                (session_id, question_index, partner),
+            )
+            existing = cur.fetchone()
+
+            if existing:
+                cur.execute(
+                    "UPDATE answers SET answer_text = %s WHERE id = %s RETURNING *",
+                    (answer_text, existing["id"]),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO answers (session_id, question_index, partner, answer_text, created_at)
+                    VALUES (%s, %s, %s, %s, NOW())
+                    RETURNING *
+                    """,
+                    (session_id, question_index, partner, answer_text),
+                )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    return jsonify(format_answer(row))
+
+
+# ── Analysis ──────────────────────────────────────────────────────────────────
+
+@app.post("/api/sessions/<session_id>/analyze")
+def analyze_session(session_id):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM sessions WHERE id = %s", (session_id,))
+            session = cur.fetchone()
+            if not session:
+                return jsonify({"error": "Session not found"}), 404
+
+            cur.execute(
+                "SELECT * FROM answers WHERE session_id = %s ORDER BY question_index",
+                (session_id,),
+            )
+            answers = cur.fetchall()
+
+        if not answers:
+            return jsonify({"error": "No answers to analyze"}), 400
+
+        partner1_name = session["partner1_name"]
+        partner2_name = session["partner2_name"]
+
+        p1_answers = [a for a in answers if a["partner"] == "partner1"]
+        p2_answers = [a for a in answers if a["partner"] == "partner2"]
+
+        def fmt(partner_answers):
+            return "\n".join(f"Q{a['question_index'] + 1}: {a['answer_text']}" for a in partner_answers)
+
+        prompt = f"""You are analyzing responses from a couple doing a premarital questionnaire called "Before We Say I Do".
+
+{partner1_name}'s answers:
+{fmt(p1_answers)}
+
+{partner2_name}'s answers:
+{fmt(p2_answers)}
+
+Please analyze their responses and provide the following in valid JSON format (no markdown, just raw JSON):
+{{
+  "partner1Sentiment": "A 2-3 sentence analysis of {partner1_name}'s overall emotional tone and themes in their responses",
+  "partner2Sentiment": "A 2-3 sentence analysis of {partner2_name}'s overall emotional tone and themes in their responses",
+  "coupleSentiment": "A 2-3 sentence analysis of their compatibility and collective dynamic based on their responses together",
+  "popCultureCouple": "Name of a specific pop culture couple they most resemble (e.g. 'Jim & Pam from The Office', 'Monica & Chandler from Friends')",
+  "popCultureJustification": "A funny, warm 2-3 sentence explanation of why they're like this pop culture couple, based on their actual responses",
+  "connectionSuggestions": [
+    "First actionable, faith-aligned suggestion for deepening their connection based on their responses",
+    "Second actionable suggestion",
+    "Third actionable suggestion"
+  ]
+}}"""
+
+        message = anthropic_client.messages.create(
+            model="claude-sonnet-4-6",
+            max_tokens=8192,
+            messages=[{"role": "user", "content": prompt}],
+        )
+
+        text = message.content[0].text
+        text = re.sub(r"```json\s*", "", text)
+        text = re.sub(r"```\s*", "", text)
+        data = json.loads(text.strip())
+
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM analysis WHERE session_id = %s", (session_id,))
+            existing = cur.fetchone()
+
+            if existing:
+                cur.execute(
+                    """
+                    UPDATE analysis SET
+                        partner1_sentiment = %s, partner2_sentiment = %s,
+                        couple_sentiment = %s, pop_culture_couple = %s,
+                        pop_culture_justification = %s, connection_suggestions = %s
+                    WHERE id = %s RETURNING *
+                    """,
+                    (
+                        data["partner1Sentiment"], data["partner2Sentiment"],
+                        data["coupleSentiment"], data["popCultureCouple"],
+                        data["popCultureJustification"],
+                        data["connectionSuggestions"],
+                        existing["id"],
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO analysis (session_id, partner1_sentiment, partner2_sentiment,
+                        couple_sentiment, pop_culture_couple, pop_culture_justification,
+                        connection_suggestions, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                    RETURNING *
+                    """,
+                    (
+                        session_id,
+                        data["partner1Sentiment"], data["partner2Sentiment"],
+                        data["coupleSentiment"], data["popCultureCouple"],
+                        data["popCultureJustification"],
+                        data["connectionSuggestions"],
+                    ),
+                )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    return jsonify(format_analysis(row))
+
+
+# ── Formatters ────────────────────────────────────────────────────────────────
+
+def format_session(row):
+    d = serialize(row)
+    return {
+        "id": d["id"],
+        "partner1Name": d["partner1_name"],
+        "partner2Name": d["partner2_name"],
+        "currentQuestionIndex": d["current_question_index"],
+        "completed": d["completed"],
+        "createdAt": d["created_at"],
+        "updatedAt": d["updated_at"],
+    }
+
+
+def format_answer(row):
+    d = serialize(row)
+    return {
+        "id": d["id"],
+        "sessionId": d["session_id"],
+        "questionIndex": d["question_index"],
+        "partner": d["partner"],
+        "answerText": d["answer_text"],
+        "createdAt": d["created_at"],
+    }
+
+
+def format_analysis(row):
+    d = serialize(row)
+    return {
+        "id": d["id"],
+        "sessionId": d["session_id"],
+        "partner1Sentiment": d["partner1_sentiment"],
+        "partner2Sentiment": d["partner2_sentiment"],
+        "coupleSentiment": d["couple_sentiment"],
+        "popCultureCouple": d["pop_culture_couple"],
+        "popCultureJustification": d["pop_culture_justification"],
+        "connectionSuggestions": d["connection_suggestions"],
+        "createdAt": d["created_at"],
+    }
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host="0.0.0.0", port=port, debug=False)

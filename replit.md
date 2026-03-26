@@ -10,12 +10,10 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 - **Node.js version**: 24
 - **Package manager**: pnpm
 - **TypeScript version**: 5.9
-- **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM
-- **Validation**: Zod (`zod/v4`), `drizzle-zod`
-- **API codegen**: Orval (from OpenAPI spec)
-- **Build**: esbuild (CJS bundle)
+- **API framework**: Flask (Python)
+- **Database**: PostgreSQL via psycopg2
 - **AI**: Anthropic Claude (via Replit AI Integrations)
+- **Frontend codegen**: Orval (from OpenAPI spec, for React Query hooks)
 
 ## Structure
 
@@ -79,16 +77,14 @@ Every package extends `tsconfig.base.json` which sets `composite: true`. The roo
 
 ## Packages
 
-### `artifacts/api-server` (`@workspace/api-server`)
+### `artifacts/api-server`
 
-Express 5 API server. Routes live in `src/routes/` and use `@workspace/api-zod` for request and response validation and `@workspace/db` for persistence.
+Python Flask API server. All routes are in `app.py`.
 
-- Entry: `src/index.ts` — reads `PORT`, starts Express
-- App setup: `src/app.ts` — mounts CORS, JSON/urlencoded parsing, routes at `/api`
-- Routes: `src/routes/index.ts` mounts sub-routers; `src/routes/health.ts` exposes `GET /health` (full path: `/api/health`); `src/routes/sessions.ts` handles sessions + AI analysis
-- Depends on: `@workspace/db`, `@workspace/api-zod`, `@workspace/integrations-anthropic-ai`
-- `pnpm --filter @workspace/api-server run dev` — run the dev server
-- `pnpm --filter @workspace/api-server run build` — production esbuild bundle (`dist/index.cjs`)
+- Entry: `app.py` — Flask app, runs via `python app.py`
+- Routes: `/api/healthz`, `/api/sessions`, `/api/sessions/<id>`, `/api/sessions/<id>/answers`, `/api/sessions/<id>/analyze`
+- Uses `psycopg2` for PostgreSQL, `anthropic` SDK for Claude AI
+- Dev: `python app.py` from the artifact directory
 
 ### `lib/db` (`@workspace/db`)
 
