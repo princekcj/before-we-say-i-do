@@ -159,7 +159,7 @@ export default function SessionView() {
         <footer className="mt-16 flex justify-between items-center border-t border-primary/15 pt-8 pb-8">
           <Button 
             variant="ghost" 
-            onClick={() => handleNav('prev')} 
+            onClick={() => handleSaveAndNavigate('prev')} 
             disabled={currentIndex === 0 || isSaving}
             className="text-muted-foreground hover:text-foreground text-lg px-2"
           >
