@@ -27,6 +27,44 @@ def get_db():
     return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
 
 
+def init_db():
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    partner1_name TEXT NOT NULL,
+                    partner2_name TEXT NOT NULL,
+                    current_question_index INTEGER NOT NULL DEFAULT 0,
+                    completed BOOLEAN NOT NULL DEFAULT FALSE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                CREATE TABLE IF NOT EXISTS answers (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    question_index INTEGER NOT NULL,
+                    partner TEXT NOT NULL CHECK (partner IN ('partner1', 'partner2')),
+                    answer_text TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                CREATE TABLE IF NOT EXISTS analysis (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    partner1_sentiment TEXT,
+                    partner2_sentiment TEXT,
+                    couple_sentiment TEXT,
+                    pop_culture_couple TEXT,
+                    pop_culture_justification TEXT,
+                    connection_suggestions TEXT[],
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+            """)
+    finally:
+        conn.close()
+
+
 def serialize(row):
     if row is None:
         return None
@@ -334,5 +372,6 @@ def format_analysis(row):
 
 
 if __name__ == "__main__":
+    init_db()
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port, debug=False)
