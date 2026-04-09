@@ -24,23 +24,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "workflow.run"
-args = "Start application"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
 args = "API Server"
-
-[[workflows.workflow]]
-name = "Start application"
-author = "agent"
-
-[workflows.workflow.metadata]
-outputType = "webview"
-
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "PORT=26235 BASE_PATH=/ pnpm --filter @workspace/before-we-say-i-do run dev"
-waitForPort = 26235
 
 [[workflows.workflow]]
 name = "API Server"
