@@ -25,7 +25,7 @@ export default function SessionView() {
   const { toast } = useToast();
 
   const { data: session, isLoading, isError } = useGetSession(params?.id || '', {
-    query: { enabled: !!params?.id }
+    query: { enabled: !!params?.id, queryKey: getGetSessionQueryKey(params?.id || '') }
   });
 
   const updateSessionMutation = useUpdateSession();

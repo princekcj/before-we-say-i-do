@@ -1,6 +1,6 @@
 import { useRoute, useLocation, Link } from 'wouter';
-import { motion } from 'framer-motion';
-import { useGetSession } from '@workspace/api-client-react';
+import { motion, type Variants } from 'framer-motion';
+import { useGetSession, getGetSessionQueryKey } from '@workspace/api-client-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useLocalSession } from '@/hooks/use-local-session';
@@ -12,7 +12,7 @@ export default function Results() {
   const { clearSession } = useLocalSession();
   
   const { data: session, isLoading } = useGetSession(params?.id || '', {
-    query: { enabled: !!params?.id }
+    query: { enabled: !!params?.id, queryKey: getGetSessionQueryKey(params?.id || '') }
   });
 
   if (isLoading) {
@@ -35,7 +35,7 @@ export default function Results() {
     setLocation('/');
   };
 
-  const containerVariants = {
+  const containerVariants: Variants = {
     hidden: { opacity: 0 },
     show: {
       opacity: 1,
@@ -43,7 +43,7 @@ export default function Results() {
     }
   };
 
-  const itemVariants = {
+  const itemVariants: Variants = {
     hidden: { opacity: 0, y: 30 },
     show: { opacity: 1, y: 0, transition: { duration: 0.8, ease: "easeOut" } }
   };
