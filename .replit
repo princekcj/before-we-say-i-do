@@ -36,8 +36,8 @@ outputType = "console"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cd artifacts/api-server && python app.py"
-waitForPort = 8080
+args = "cd artifacts/api-server && PORT=8000 python app.py"
+waitForPort = 8000
 
 [agent]
 stack = "FLASK_VANILLA_JS"
