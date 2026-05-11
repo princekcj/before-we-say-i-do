@@ -1,31 +1,32 @@
 kind = "web"
-previewPath = "/"
-title = "Before We Say I Do"
-version = "1.0.0"
-id = "artifacts/before-we-say-i-do"
-router = "path"
+  previewPath = "/"
+  title = "Before We Say I Do"
+  version = "1.0.0"
+  id = "artifacts/before-we-say-i-do"
+  router = "path"
 
-[[integratedSkills]]
-name = "react-vite"
-version = "1.0.0"
+  [[integratedSkills]]
+  name = "react-vite"
+  version = "1.0.0"
 
-[[services]]
-name = "web"
-paths = [ "/" ]
-localPort = 26235
+  [[services]]
+  name = "web"
+  paths = [ "/" ]
+  localPort = 5000
 
-[services.development]
-run = "pnpm --filter @workspace/before-we-say-i-do run dev"
+  [services.development]
+  run = "pnpm --filter @workspace/before-we-say-i-do run dev"
 
-[services.production]
-build = [ "pnpm", "--filter", "@workspace/before-we-say-i-do", "run", "build" ]
-publicDir = "artifacts/before-we-say-i-do/dist/public"
-serve = "static"
+  [services.production]
+  build = [ "pnpm", "--filter", "@workspace/before-we-say-i-do", "run", "build" ]
+  publicDir = "artifacts/before-we-say-i-do/dist/public"
+  serve = "static"
 
-[[services.production.rewrites]]
-from = "/*"
-to = "/index.html"
+  [[services.production.rewrites]]
+  from = "/*"
+  to = "/index.html"
 
-[services.env]
-PORT = "26235"
-BASE_PATH = "/"
+  [services.env]
+  PORT = "5000"
+  BASE_PATH = "/"
+  
