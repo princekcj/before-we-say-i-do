@@ -5,7 +5,7 @@ version = "1.0.0"
 id = "3B4_FFSkEVBkAeYMFRJ2e"
 
 [[services]]
-localPort = 8080
+localPort = 8000
 name = "API Server"
 paths = ["/api"]
 
@@ -21,7 +21,7 @@ args = ["pip", "install", "-r", "requirements.txt"]
 args = ["python", "app.py"]
 
 [services.production.run.env]
-PORT = "8080"
+PORT = "8000"
 
 [services.production.health.startup]
 path = "/api/healthz"
