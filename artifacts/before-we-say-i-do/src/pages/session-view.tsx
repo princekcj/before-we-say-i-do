@@ -13,10 +13,37 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { VoiceInput } from '@/components/voice-input';
+import { CategoryFeedbackModal, type CategoryFeedback } from '@/components/category-feedback-modal';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Lock, Unlock } from 'lucide-react';
 
 const DEEPER_OFFSET = 1000;
+
+// Build a map of category → sorted question indices
+const categoryIndexMap: Record<string, number[]> = {};
+questions.forEach((q, i) => {
+  if (!categoryIndexMap[q.category]) categoryIndexMap[q.category] = [];
+  categoryIndexMap[q.category].push(i);
+});
+
+// Last question index of each category (where we show per-category feedback)
+const CATEGORY_LAST: Record<number, string> = {};
+Object.entries(categoryIndexMap).forEach(([cat, indices]) => {
+  const last = Math.max(...indices);
+  CATEGORY_LAST[last] = cat;
+});
+
+// Next category name after each boundary index
+const categories = Object.keys(categoryIndexMap);
+const NEXT_CATEGORY: Record<number, string | null> = {};
+Object.entries(CATEGORY_LAST).forEach(([idxStr]) => {
+  const idx = Number(idxStr);
+  const currentCat = CATEGORY_LAST[idx];
+  const currentCatPos = categories.indexOf(currentCat);
+  NEXT_CATEGORY[idx] = currentCatPos < categories.length - 1
+    ? categories[currentCatPos + 1]
+    : null;
+});
 
 export default function SessionView() {
   const [match, params] = useRoute('/session/:id');
@@ -37,6 +64,13 @@ export default function SessionView() {
   const [p2DeepText, setP2DeepText] = useState('');
   const [deeperRevealed, setDeeperRevealed] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Category feedback modal state
+  const [showModal, setShowModal] = useState(false);
+  const [modalLoading, setModalLoading] = useState(false);
+  const [categoryFeedback, setCategoryFeedback] = useState<CategoryFeedback | null>(null);
+  const [pendingNextIndex, setPendingNextIndex] = useState<number | null>(null);
+  const [completingCategory, setCompletingCategory] = useState<string | null>(null);
 
   useEffect(() => {
     if (session) {
@@ -73,37 +107,117 @@ export default function SessionView() {
   const currentIndex = session.currentQuestionIndex;
   const question = questions[currentIndex];
   const bothAnswered = p1Text.trim() !== '' && p2Text.trim() !== '';
+  const isCategoryBoundary = currentIndex in CATEGORY_LAST;
+
+  const saveCurrentAnswers = async () => {
+    const promises = [];
+    if (p1Text.trim()) {
+      promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex, partner: 'partner1', answerText: p1Text.trim() } }));
+    }
+    if (p2Text.trim()) {
+      promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex, partner: 'partner2', answerText: p2Text.trim() } }));
+    }
+    if (deeperRevealed && p1DeepText.trim()) {
+      promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex + DEEPER_OFFSET, partner: 'partner1', answerText: p1DeepText.trim() } }));
+    }
+    if (deeperRevealed && p2DeepText.trim()) {
+      promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex + DEEPER_OFFSET, partner: 'partner2', answerText: p2DeepText.trim() } }));
+    }
+    await Promise.all(promises);
+  };
+
+  const fetchCategoryFeedback = async (category: string, nextIdx: number) => {
+    const indices = categoryIndexMap[category] ?? [];
+    const allAnswers = session.answers ?? [];
+
+    const qaPairs = indices.map((qIdx) => ({
+      question: questions[qIdx].question,
+      partner1Answer: allAnswers.find(a => a.questionIndex === qIdx && a.partner === 'partner1')?.answerText || '',
+      partner2Answer: allAnswers.find(a => a.questionIndex === qIdx && a.partner === 'partner2')?.answerText || '',
+    }));
+
+    // Also include the just-typed current answer (not yet in session.answers)
+    const currentQaPair = qaPairs.find((_, i) => indices[i] === currentIndex);
+    if (currentQaPair) {
+      if (p1Text.trim()) currentQaPair.partner1Answer = p1Text.trim();
+      if (p2Text.trim()) currentQaPair.partner2Answer = p2Text.trim();
+    }
+
+    const response = await fetch(`/api/sessions/${session.id}/analyze-category`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category,
+        partner1Name: session.partner1Name,
+        partner2Name: session.partner2Name,
+        qaPairs,
+      }),
+    });
+
+    if (!response.ok) throw new Error('Failed to get category feedback');
+    return response.json() as Promise<CategoryFeedback>;
+  };
 
   const handleSaveAndNavigate = async (direction: 'next' | 'prev' | 'complete') => {
     setIsSaving(true);
     try {
-      const promises = [];
-      if (p1Text.trim()) {
-        promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex, partner: 'partner1', answerText: p1Text.trim() } }));
-      }
-      if (p2Text.trim()) {
-        promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex, partner: 'partner2', answerText: p2Text.trim() } }));
-      }
-      if (deeperRevealed && p1DeepText.trim()) {
-        promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex + DEEPER_OFFSET, partner: 'partner1', answerText: p1DeepText.trim() } }));
-      }
-      if (deeperRevealed && p2DeepText.trim()) {
-        promises.push(saveAnswerMutation.mutateAsync({ id: session.id, data: { questionIndex: currentIndex + DEEPER_OFFSET, partner: 'partner2', answerText: p2DeepText.trim() } }));
-      }
-      await Promise.all(promises);
+      await saveCurrentAnswers();
 
       if (direction === 'complete') {
         await updateSessionMutation.mutateAsync({ id: session.id, data: { completed: true } });
         setLocation(`/session/${session.id}/analyzing`);
-      } else {
-        const newIndex = direction === 'next' ? currentIndex + 1 : currentIndex - 1;
+        return;
+      }
+
+      if (direction === 'prev') {
+        const newIndex = currentIndex - 1;
         await updateSessionMutation.mutateAsync({ id: session.id, data: { currentQuestionIndex: newIndex } });
+        queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey(session.id) });
+        return;
+      }
+
+      // direction === 'next'
+      const nextIndex = currentIndex + 1;
+
+      // Check if this is the last question of a category (show per-category feedback)
+      if (isCategoryBoundary && bothAnswered) {
+        const cat = CATEGORY_LAST[currentIndex];
+        setCompletingCategory(cat);
+        setPendingNextIndex(nextIndex);
+        setCategoryFeedback(null);
+        setShowModal(true);
+        setModalLoading(true);
+
+        try {
+          const feedback = await fetchCategoryFeedback(cat, nextIndex);
+          setCategoryFeedback(feedback);
+        } catch {
+          // If AI call fails, just close and navigate
+          setShowModal(false);
+          await updateSessionMutation.mutateAsync({ id: session.id, data: { currentQuestionIndex: nextIndex } });
+          queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey(session.id) });
+        } finally {
+          setModalLoading(false);
+        }
+      } else {
+        await updateSessionMutation.mutateAsync({ id: session.id, data: { currentQuestionIndex: nextIndex } });
         queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey(session.id) });
       }
     } catch (err: any) {
       toast({ title: "Failed to save progress", description: err.message, variant: "destructive" });
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleModalContinue = async () => {
+    if (pendingNextIndex === null) return;
+    setShowModal(false);
+    try {
+      await updateSessionMutation.mutateAsync({ id: session.id, data: { currentQuestionIndex: pendingNextIndex } });
+      queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey(session.id) });
+    } catch (err: any) {
+      toast({ title: "Failed to navigate", description: err.message, variant: "destructive" });
     }
   };
 
@@ -116,6 +230,15 @@ export default function SessionView() {
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
+      <CategoryFeedbackModal
+        open={showModal}
+        loading={modalLoading}
+        category={completingCategory ?? ''}
+        nextCategory={completingCategory ? (NEXT_CATEGORY[currentIndex] ?? null) : null}
+        feedback={categoryFeedback}
+        onContinue={handleModalContinue}
+      />
+
       <div className="flex-1 w-full max-w-6xl mx-auto p-4 md:p-8 flex flex-col justify-between">
         
         <main className="flex-1 mt-8 md:mt-16">
@@ -285,7 +408,7 @@ export default function SessionView() {
               className="px-8"
             >
               {isSaving ? <Loader2 className="h-5 w-5 animate-spin mr-2" /> : null}
-              Next
+              {isCategoryBoundary && bothAnswered ? 'Next →' : 'Next'}
             </Button>
           )}
         </footer>

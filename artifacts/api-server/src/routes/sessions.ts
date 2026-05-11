@@ -248,4 +248,56 @@ Please analyze their responses and provide the following in valid JSON format (n
   res.json(analysis);
 });
 
+router.post("/sessions/:id/analyze-category", async (req, res): Promise<void> => {
+  const sessionId = req.params?.id;
+  if (!sessionId || typeof sessionId !== "string") {
+    res.status(400).json({ error: "Invalid session id" });
+    return;
+  }
+
+  const { category, partner1Name, partner2Name, qaPairs } = req.body;
+  if (!category || !partner1Name || !partner2Name || !Array.isArray(qaPairs)) {
+    res.status(400).json({ error: "Invalid request body" });
+    return;
+  }
+
+  const qaFormatted = qaPairs.map((qa, i) =>
+    `Question ${i + 1}: ${qa.question}\n${partner1Name}: ${qa.partner1Answer || "(no answer)"}\n${partner2Name}: ${qa.partner2Answer || "(no answer)"}`
+  ).join("\n\n");
+
+  const prompt = `You are a warm, insightful relationship counselor analyzing a couple's responses to the "${category}" section of a premarital questionnaire called "Before We Say I Do".
+
+${partner1Name} and ${partner2Name} answered these questions:
+
+${qaFormatted}
+
+Based on their responses, provide a brief, encouraging JSON analysis (no markdown, raw JSON only):
+{
+  "title": "A short, warm 3-5 word title capturing the essence of their dynamic in this category (e.g. 'Beautifully in Sync', 'Growing Together', 'Strong Foundation')",
+  "insight": "2-3 warm, specific sentences highlighting what stood out about their responses in this category. Be encouraging but honest. Reference their actual answers.",
+  "harmony": "one of: 'aligned' | 'growing' | 'exploring' — based on how well their values match in this category",
+  "tip": "One specific, actionable suggestion for this category based on their responses. Keep it practical and faith-aligned if relevant."
+}`;
+
+  const message = await anthropic.messages.create({
+    model: "claude-sonnet-4-6",
+    max_tokens: 1024,
+    messages: [{ role: "user", content: prompt }],
+  });
+
+  const content = message.content[0];
+  if (content.type !== "text") {
+    res.status(500).json({ error: "Unexpected AI response format" });
+    return;
+  }
+
+  try {
+    const jsonText = content.text.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+    const data = JSON.parse(jsonText);
+    res.json(data);
+  } catch {
+    res.status(500).json({ error: "Failed to parse AI response" });
+  }
+});
+
 export default router;
