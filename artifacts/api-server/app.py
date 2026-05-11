@@ -221,6 +221,56 @@ def save_answer(session_id):
     return jsonify(format_answer(row))
 
 
+# ── Category Analysis ─────────────────────────────────────────────────────────
+
+@app.post("/api/sessions/<session_id>/analyze-category")
+def analyze_category(session_id):
+    body = request.get_json()
+    category = body.get("category", "")
+    partner1_name = body.get("partner1Name", "Partner 1")
+    partner2_name = body.get("partner2Name", "Partner 2")
+    qa_pairs = body.get("qaPairs", [])
+
+    if not qa_pairs:
+        return jsonify({"error": "No Q&A pairs provided"}), 400
+
+    def fmt_pairs(pairs):
+        lines = []
+        for i, pair in enumerate(pairs, 1):
+            lines.append(f"Q{i}: {pair.get('question', '')}")
+            lines.append(f"  {partner1_name}: {pair.get('partner1Answer', '(no answer)')}")
+            lines.append(f"  {partner2_name}: {pair.get('partner2Answer', '(no answer)')}")
+        return "\n".join(lines)
+
+    prompt = f"""You are a warm, insightful premarital counselor reviewing a couple's responses to the {category} section of a premarital questionnaire.
+
+Couple: {partner1_name} & {partner2_name}
+
+Their answers:
+{fmt_pairs(qa_pairs)}
+
+Based on their answers, provide a brief section reflection in this exact JSON format (no markdown, raw JSON only):
+{{
+  "title": "A short, warm 5-8 word title summarizing this section (e.g. 'A Beautiful Foundation of Trust')",
+  "insight": "2-3 sentences of genuine, personalized insight about their answers in this section — what stands out, what they share in common, or where they complement each other",
+  "harmony": "one of: aligned, growing, or exploring — 'aligned' if their answers are very compatible, 'growing' if they show effort and openness, 'exploring' if they have meaningful differences to navigate",
+  "tip": "One specific, actionable reflection or exercise they can do this week related to this section's theme"
+}}"""
+
+    message = anthropic_client.messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=1024,
+        messages=[{"role": "user", "content": prompt}],
+    )
+
+    text = message.content[0].text
+    text = re.sub(r"```json\s*", "", text)
+    text = re.sub(r"```\s*", "", text)
+    data = json.loads(text.strip())
+
+    return jsonify(data)
+
+
 # ── Analysis ──────────────────────────────────────────────────────────────────
 
 @app.post("/api/sessions/<session_id>/analyze")
