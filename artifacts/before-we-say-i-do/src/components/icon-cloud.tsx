@@ -28,8 +28,8 @@ function rotateX(p: { x: number; y: number; z: number }, a: number) {
 }
 
 const TILT = (8 * Math.PI) / 180;
-const RADIUS = 145;
-const SIZE = 380;
+const RADIUS = 130;
+const SIZE = 320;
 const CENTER = SIZE / 2;
 
 export function IconCloud({ icons }: IconCloudProps) {
