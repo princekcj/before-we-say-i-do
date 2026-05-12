@@ -1,19 +1,27 @@
-import { useRoute, useLocation, Link } from 'wouter';
+import { useState } from 'react';
+import { useRoute, useLocation } from 'wouter';
 import { motion, type Variants } from 'framer-motion';
 import { useGetSession, getGetSessionQueryKey } from '@workspace/api-client-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useLocalSession } from '@/hooks/use-local-session';
-import { Loader2 } from 'lucide-react';
+import { Loader2, CheckCircle2, Sparkles } from 'lucide-react';
 
 export default function Results() {
   const [match, params] = useRoute('/session/:id/results');
   const [, setLocation] = useLocation();
   const { clearSession } = useLocalSession();
-  
+
   const { data: session, isLoading } = useGetSession(params?.id || '', {
     query: { enabled: !!params?.id, queryKey: getGetSessionQueryKey(params?.id || '') }
   });
+
+  const [waitlistName, setWaitlistName] = useState('');
+  const [waitlistEmail, setWaitlistEmail] = useState('');
+  const [waitlistLoading, setWaitlistLoading] = useState(false);
+  const [waitlistDone, setWaitlistDone] = useState(false);
+  const [waitlistError, setWaitlistError] = useState('');
 
   if (isLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background text-primary"><Loader2 className="h-8 w-8 animate-spin" /></div>;
@@ -36,6 +44,29 @@ export default function Results() {
     setLocation('/');
   };
 
+  const handleWaitlistSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaitlistError('');
+    if (!waitlistName.trim() || !waitlistEmail.trim()) {
+      setWaitlistError('Please enter your name and email.');
+      return;
+    }
+    setWaitlistLoading(true);
+    try {
+      const res = await fetch('/api/waitlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: waitlistName.trim(), email: waitlistEmail.trim() }),
+      });
+      if (!res.ok) throw new Error('Something went wrong. Please try again.');
+      setWaitlistDone(true);
+    } catch (err: any) {
+      setWaitlistError(err.message || 'Something went wrong. Please try again.');
+    } finally {
+      setWaitlistLoading(false);
+    }
+  };
+
   const containerVariants: Variants = {
     hidden: { opacity: 0 },
     show: {
@@ -51,45 +82,44 @@ export default function Results() {
 
   return (
     <div className="min-h-screen bg-background py-16 px-4 md:px-8 relative">
-      {/* Decorative */}
       <div className="absolute top-0 inset-x-0 h-96 bg-gradient-to-b from-primary/5 to-transparent pointer-events-none" />
 
-      <motion.div 
+      <motion.div
         variants={containerVariants}
         initial="hidden"
         animate="show"
         className="max-w-5xl mx-auto space-y-16 relative z-10"
       >
-        
+
         <motion.header variants={itemVariants} className="text-center mb-20">
-           <span className="text-primary font-semibold tracking-widest text-sm uppercase mb-6 block">Your Reflection</span>
-           <h1 className="text-5xl md:text-7xl font-serif text-foreground mb-6">Your Story, <br/><span className="italic text-primary">Woven Together</span></h1>
+          <span className="text-primary font-semibold tracking-widest text-sm uppercase mb-6 block">Your Reflection</span>
+          <h1 className="text-5xl md:text-7xl font-serif text-foreground mb-6">Your Story, <br /><span className="italic text-primary">Woven Together</span></h1>
         </motion.header>
 
         {/* Sentiment Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-           <motion.div variants={itemVariants} className="h-full">
-             <Card className="h-full p-8 md:p-10 border-t-4 border-t-primary/40 bg-white/90">
-               <h3 className="text-primary font-serif text-3xl mb-6 capitalize">{session.partner1Name}'s Voice</h3>
-               <p className="text-foreground/90 text-lg leading-relaxed">{analysis.partner1Sentiment}</p>
-             </Card>
-           </motion.div>
-           <motion.div variants={itemVariants} className="h-full">
-             <Card className="h-full p-8 md:p-10 border-t-4 border-t-primary/40 bg-white/90">
-               <h3 className="text-primary font-serif text-3xl mb-6 capitalize">{session.partner2Name}'s Voice</h3>
-               <p className="text-foreground/90 text-lg leading-relaxed">{analysis.partner2Sentiment}</p>
-             </Card>
-           </motion.div>
+          <motion.div variants={itemVariants} className="h-full">
+            <Card className="h-full p-8 md:p-10 border-t-4 border-t-primary/40 bg-white/90">
+              <h3 className="text-primary font-serif text-3xl mb-6 capitalize">{session.partner1Name}'s Voice</h3>
+              <p className="text-foreground/90 text-lg leading-relaxed">{analysis.partner1Sentiment}</p>
+            </Card>
+          </motion.div>
+          <motion.div variants={itemVariants} className="h-full">
+            <Card className="h-full p-8 md:p-10 border-t-4 border-t-primary/40 bg-white/90">
+              <h3 className="text-primary font-serif text-3xl mb-6 capitalize">{session.partner2Name}'s Voice</h3>
+              <p className="text-foreground/90 text-lg leading-relaxed">{analysis.partner2Sentiment}</p>
+            </Card>
+          </motion.div>
         </div>
 
         {/* Couple Overall */}
         <motion.div variants={itemVariants}>
           <Card className="bg-primary text-primary-foreground p-10 md:p-16 text-center rounded-[2rem] shadow-2xl shadow-primary/20 border-none overflow-hidden relative">
-             <div className="absolute inset-0 bg-[url('https://pixabay.com/get/g26498dc0734581e52158810ef72c71c802ad817cfce8a36e771fe8eb6cdf58f6ef76752f95f9c66e9c397af35d3850387009abb0444df93fd1bbfb36dbc1706a_1280.jpg')] opacity-10 mix-blend-overlay bg-cover bg-center"></div>
-             <div className="relative z-10">
-               <h3 className="font-serif text-4xl md:text-5xl mb-8 text-white">Your Unique Harmony</h3>
-               <p className="text-xl md:text-2xl leading-relaxed text-white/95 font-serif max-w-3xl mx-auto">"{analysis.coupleSentiment}"</p>
-             </div>
+            <div className="absolute inset-0 bg-[url('https://pixabay.com/get/g26498dc0734581e52158810ef72c71c802ad817cfce8a36e771fe8eb6cdf58f6ef76752f95f9c66e9c397af35d3850387009abb0444df93fd1bbfb36dbc1706a_1280.jpg')] opacity-10 mix-blend-overlay bg-cover bg-center"></div>
+            <div className="relative z-10">
+              <h3 className="font-serif text-4xl md:text-5xl mb-8 text-white">Your Unique Harmony</h3>
+              <p className="text-xl md:text-2xl leading-relaxed text-white/95 font-serif max-w-3xl mx-auto">"{analysis.coupleSentiment}"</p>
+            </div>
           </Card>
         </motion.div>
 
@@ -97,27 +127,89 @@ export default function Results() {
           {/* Pop Culture */}
           <motion.div variants={itemVariants} className="lg:col-span-1">
             <Card className="h-full bg-card p-8 border-dashed border-2 border-primary/30 text-center flex flex-col justify-center">
-               <span className="text-xs font-bold tracking-widest text-muted-foreground uppercase mb-4 block">Pop Culture Match</span>
-               <h3 className="font-serif text-4xl text-primary mb-6 leading-tight">{analysis.popCultureCouple}</h3>
-               <p className="text-foreground/80 text-base">{analysis.popCultureJustification}</p>
+              <span className="text-xs font-bold tracking-widest text-muted-foreground uppercase mb-4 block">Pop Culture Match</span>
+              <h3 className="font-serif text-4xl text-primary mb-6 leading-tight">{analysis.popCultureCouple}</h3>
+              <p className="text-foreground/80 text-base">{analysis.popCultureJustification}</p>
             </Card>
           </motion.div>
 
           {/* Suggestions */}
           <motion.div variants={itemVariants} className="lg:col-span-2 space-y-6">
-             <h3 className="font-serif text-3xl text-foreground mb-8">Paths for Deepening Connection</h3>
-             {analysis.connectionSuggestions.map((s, i) => (
-               <div key={i} className="flex gap-6 items-start bg-white/60 backdrop-blur p-6 rounded-2xl border border-primary/10 shadow-sm hover:shadow-md transition-shadow">
-                 <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0 font-serif text-2xl mt-1">
-                   {i + 1}
-                 </div>
-                 <p className="text-lg text-foreground/90 leading-relaxed pt-2">{s}</p>
-               </div>
-             ))}
+            <h3 className="font-serif text-3xl text-foreground mb-8">Paths for Deepening Connection</h3>
+            {analysis.connectionSuggestions.map((s, i) => (
+              <div key={i} className="flex gap-6 items-start bg-white/60 backdrop-blur p-6 rounded-2xl border border-primary/10 shadow-sm hover:shadow-md transition-shadow">
+                <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0 font-serif text-2xl mt-1">
+                  {i + 1}
+                </div>
+                <p className="text-lg text-foreground/90 leading-relaxed pt-2">{s}</p>
+              </div>
+            ))}
           </motion.div>
         </div>
 
-        <motion.div variants={itemVariants} className="pt-20 pb-10 text-center flex flex-col items-center">
+        {/* Card Game Promo + Waitlist */}
+        <motion.div variants={itemVariants}>
+          <div className="relative rounded-[2rem] overflow-hidden border border-primary/20 bg-gradient-to-br from-[#2C2C2C] to-[#1a1a1a] shadow-2xl">
+            {/* decorative gold glow */}
+            <div className="absolute -top-20 -right-20 w-64 h-64 bg-primary/20 rounded-full blur-[80px] pointer-events-none" />
+            <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-primary/10 rounded-full blur-[80px] pointer-events-none" />
+
+            <div className="relative z-10 p-10 md:p-14">
+              <div className="flex items-center gap-3 mb-6">
+                <Sparkles className="h-5 w-5 text-primary" />
+                <span className="text-xs font-bold tracking-[0.3em] text-primary uppercase">Coming Soon</span>
+              </div>
+
+              <h2 className="font-serif text-4xl md:text-5xl text-white mb-4 leading-tight">
+                Before We Say I Do —<br />
+                <span className="italic text-primary">The Full Card Game</span>
+              </h2>
+
+              <p className="text-white/70 text-lg leading-relaxed max-w-2xl mb-10">
+                The digital experience is just the beginning. The full physical card game brings 200+ beautifully designed conversation cards, guided date night prompts, and keepsake question packs — everything you need to keep the conversation going long after the wedding.
+              </p>
+
+              {waitlistDone ? (
+                <div className="flex items-center gap-4 bg-primary/15 border border-primary/30 rounded-2xl px-8 py-6 max-w-md">
+                  <CheckCircle2 className="h-7 w-7 text-primary shrink-0" />
+                  <div>
+                    <p className="text-white font-semibold text-lg">You're on the list!</p>
+                    <p className="text-white/60 text-sm mt-1">We'll reach out as soon as the game is ready.</p>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleWaitlistSubmit} className="max-w-md space-y-4">
+                  <p className="text-white/50 text-sm font-semibold tracking-widest uppercase mb-2">Join the waitlist</p>
+                  <Input
+                    placeholder="Your name"
+                    value={waitlistName}
+                    onChange={e => setWaitlistName(e.target.value)}
+                    className="bg-white/10 border-white/20 text-white placeholder:text-white/40 focus-visible:ring-primary h-12 rounded-xl"
+                  />
+                  <Input
+                    type="email"
+                    placeholder="Your email address"
+                    value={waitlistEmail}
+                    onChange={e => setWaitlistEmail(e.target.value)}
+                    className="bg-white/10 border-white/20 text-white placeholder:text-white/40 focus-visible:ring-primary h-12 rounded-xl"
+                  />
+                  {waitlistError && (
+                    <p className="text-red-400 text-sm">{waitlistError}</p>
+                  )}
+                  <Button
+                    type="submit"
+                    disabled={waitlistLoading}
+                    className="w-full h-12 rounded-xl bg-primary text-primary-foreground font-semibold tracking-wide hover:bg-primary/90 shadow-lg shadow-primary/20"
+                  >
+                    {waitlistLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Reserve My Spot'}
+                  </Button>
+                </form>
+              )}
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div variants={itemVariants} className="pt-8 pb-10 text-center flex flex-col items-center">
           <p className="font-serif text-2xl text-primary mb-8 italic">May your journey be beautiful.</p>
           <Button onClick={handleStartOver} variant="outline" className="w-full sm:w-auto h-14 px-10 text-lg rounded-full">
             Start a New Journey
@@ -126,5 +218,5 @@ export default function Results() {
 
       </motion.div>
     </div>
-  )
+  );
 }

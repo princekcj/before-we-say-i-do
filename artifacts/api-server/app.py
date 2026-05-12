@@ -2,6 +2,10 @@ import os
 import json
 import uuid
 import re
+import logging
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
 
 import psycopg2
@@ -9,6 +13,8 @@ import psycopg2.extras
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import anthropic
+
+logging.basicConfig(level=logging.INFO)
 
 app = Flask(__name__)
 CORS(app)
@@ -60,6 +66,12 @@ def init_db():
                     connection_suggestions TEXT[],
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                CREATE TABLE IF NOT EXISTS waitlist (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
             """)
     finally:
         conn.close()
@@ -73,6 +85,33 @@ def serialize(row):
         if isinstance(v, datetime):
             d[k] = v.isoformat()
     return d
+
+
+# ── Email helper ──────────────────────────────────────────────────────────────
+
+def send_waitlist_email(name: str, email: str):
+    smtp_user = os.environ.get("SMTP_USER")
+    smtp_password = os.environ.get("SMTP_PASSWORD")
+    if not smtp_user or not smtp_password:
+        logging.warning("SMTP_USER / SMTP_PASSWORD not set — skipping email")
+        return
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = f"New Waitlist Signup — Before We Say I Do"
+    msg["From"] = smtp_user
+    msg["To"] = "cjbizent@gmail.com"
+
+    body = (
+        f"New waitlist signup for the full card game:\n\n"
+        f"Name:  {name}\n"
+        f"Email: {email}\n"
+    )
+    msg.attach(MIMEText(body, "plain"))
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        smtp.login(smtp_user, smtp_password)
+        smtp.send_message(msg)
+    logging.info(f"Waitlist email sent for {email}")
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -219,6 +258,40 @@ def save_answer(session_id):
         conn.close()
 
     return jsonify(format_answer(row))
+
+
+# ── Waitlist ──────────────────────────────────────────────────────────────────
+
+@app.post("/api/waitlist")
+def join_waitlist():
+    body = request.get_json()
+    name = (body.get("name") or "").strip()
+    email = (body.get("email") or "").strip()
+
+    if not name or not email:
+        return jsonify({"error": "name and email are required"}), 400
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO waitlist (name, email, created_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
+                RETURNING id
+                """,
+                (name, email),
+            )
+    finally:
+        conn.close()
+
+    try:
+        send_waitlist_email(name, email)
+    except Exception as exc:
+        logging.error(f"Waitlist email failed: {exc}")
+
+    return jsonify({"success": True}), 201
 
 
 # ── Category Analysis ─────────────────────────────────────────────────────────
