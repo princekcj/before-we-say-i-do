@@ -16,9 +16,9 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/setup" component={Setup} />
-      <Route path="/session/:id" component={SessionView} />
       <Route path="/session/:id/analyzing" component={Analyzing} />
       <Route path="/session/:id/results" component={Results} />
+      <Route path="/session/:id" component={SessionView} />
       <Route component={NotFound} />
     </Switch>
   );
