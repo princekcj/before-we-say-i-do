@@ -23,7 +23,8 @@ export default function Results() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-background p-6 text-center">
         <h2 className="text-2xl font-serif mb-4">Results not ready yet</h2>
-        <Button onClick={() => setLocation(`/session/${params?.id}`)}>Return to Session</Button>
+        <p className="text-muted-foreground mb-6">The analysis hasn't finished. Try generating it again.</p>
+        <Button onClick={() => setLocation(`/session/${params?.id}/analyzing`)}>Generate Results</Button>
       </div>
     );
   }
