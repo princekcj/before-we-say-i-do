@@ -24,13 +24,27 @@ CORS(app)
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
 typing_presence: dict = {}
 
-DATABASE_URL = os.environ["DATABASE_URL"]
-AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
-AI_API_KEY = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_API_KEY", "dummy")
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL environment variable is required but not set.")
 
+# Support both Replit AI Integrations and a standard ANTHROPIC_API_KEY for non-Replit deployments
+AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
+AI_API_KEY = (
+    os.environ.get("AI_INTEGRATIONS_ANTHROPIC_API_KEY")
+    or os.environ.get("ANTHROPIC_API_KEY")
+)
+if not AI_API_KEY:
+    logging.warning(
+        "No Anthropic API key found. Set ANTHROPIC_API_KEY (or AI_INTEGRATIONS_ANTHROPIC_API_KEY "
+        "on Replit) to enable AI analysis."
+    )
+    AI_API_KEY = "missing"
+
+# base_url is only set when using the Replit AI proxy; standard deployments leave it as None
 anthropic_client = anthropic.Anthropic(
     api_key=AI_API_KEY,
-    base_url=AI_BASE_URL,
+    **({"base_url": AI_BASE_URL} if AI_BASE_URL else {}),
 )
 
 
