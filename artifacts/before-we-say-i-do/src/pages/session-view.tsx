@@ -334,32 +334,32 @@ export default function SessionView() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-background/90 backdrop-blur-sm p-6"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-background/90 backdrop-blur-sm p-4 sm:p-6"
           >
             <motion.div
               initial={{ scale: 0.9, y: 20 }}
               animate={{ scale: 1, y: 0 }}
               transition={{ type: "spring", damping: 20 }}
-              className="w-full max-w-sm bg-white rounded-3xl border border-primary/20 shadow-2xl shadow-primary/10 p-8 text-center"
+              className="w-full max-w-sm bg-white rounded-3xl border border-primary/20 shadow-2xl shadow-primary/10 p-6 sm:p-8 text-center"
             >
-              <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-5">
-                <PenLine className="w-6 h-6 text-primary" />
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4 sm:mb-5">
+                <PenLine className="w-5 h-5 sm:w-6 sm:h-6 text-primary" />
               </div>
-              <h2 className="text-2xl font-serif text-foreground mb-2">Which one are you?</h2>
-              <p className="text-sm text-muted-foreground mb-8">
+              <h2 className="text-xl sm:text-2xl font-serif text-foreground mb-2">Which one are you?</h2>
+              <p className="text-sm text-muted-foreground mb-6 sm:mb-8">
                 Each partner answers on their own device. Pick your name to get started.
               </p>
               <div className="flex flex-col gap-3">
                 <Button
                   onClick={() => pickRole('partner1')}
-                  className="h-14 text-lg rounded-xl"
+                  className="h-12 sm:h-14 text-base sm:text-lg rounded-xl"
                 >
                   I'm {session.partner1Name}
                 </Button>
                 <Button
                   onClick={() => pickRole('partner2')}
                   variant="outline"
-                  className="h-14 text-lg rounded-xl border-primary/20"
+                  className="h-12 sm:h-14 text-base sm:text-lg rounded-xl border-primary/20"
                 >
                   I'm {session.partner2Name}
                 </Button>

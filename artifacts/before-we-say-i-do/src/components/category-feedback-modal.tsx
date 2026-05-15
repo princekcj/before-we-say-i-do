@@ -74,10 +74,10 @@ export function CategoryFeedbackModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-lg bg-background rounded-3xl shadow-2xl shadow-primary/10 border border-primary/15 overflow-hidden"
+            className="w-full max-w-lg bg-background rounded-3xl shadow-2xl shadow-primary/10 border border-primary/15 overflow-hidden max-h-[90vh] flex flex-col"
           >
             {/* Header band */}
-            <div className="bg-gradient-to-r from-primary/12 via-primary/8 to-transparent px-8 pt-8 pb-6 border-b border-primary/10">
+            <div className="bg-gradient-to-r from-primary/12 via-primary/8 to-transparent px-5 sm:px-8 pt-6 sm:pt-8 pb-5 sm:pb-6 border-b border-primary/10 flex-shrink-0">
               <div className="flex items-center gap-3 mb-1">
                 <span className="text-3xl" role="img">
                   {CATEGORY_ICONS[category] ?? "✨"}
@@ -86,13 +86,13 @@ export function CategoryFeedbackModal({
                   {category}
                 </span>
               </div>
-              <h2 className="text-2xl font-serif text-foreground leading-snug">
+              <h2 className="text-xl sm:text-2xl font-serif text-foreground leading-snug">
                 {loading ? "Reflecting on your answers…" : feedback?.title ?? "Section Complete"}
               </h2>
             </div>
 
             {/* Body */}
-            <div className="px-8 py-6 space-y-5">
+            <div className="px-5 sm:px-8 py-5 sm:py-6 space-y-5 overflow-y-auto flex-1">
               {loading ? (
                 <div className="flex flex-col items-center justify-center py-8 gap-4 text-muted-foreground">
                   <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -126,10 +126,10 @@ export function CategoryFeedbackModal({
 
             {/* Footer */}
             {!loading && (
-              <div className="px-8 pb-8">
+              <div className="px-5 sm:px-8 pb-6 sm:pb-8 pt-2 flex-shrink-0">
                 <button
                   onClick={onContinue}
-                  className="w-full inline-flex items-center justify-center gap-2 h-13 rounded-full bg-primary text-primary-foreground font-medium tracking-wide text-sm shadow-lg shadow-primary/20 hover:bg-primary/90 hover:-translate-y-0.5 transition-all duration-200"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-primary text-primary-foreground font-medium tracking-wide text-sm shadow-lg shadow-primary/20 hover:bg-primary/90 hover:-translate-y-0.5 transition-all duration-200"
                   style={{ height: "52px" }}
                 >
                   {nextCategory ? (
