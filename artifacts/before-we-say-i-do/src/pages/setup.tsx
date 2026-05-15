@@ -26,8 +26,12 @@ export default function Setup() {
   const [shareStep, setShareStep] = useState<ShareStep | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const shareUrl = shareStep
-    ? `${window.location.origin}/session/${shareStep.sessionId}`
+  const origin = typeof window !== 'undefined'
+    ? (window.location.origin || window.location.href.replace(/\/$/, ''))
+    : '';
+
+  const shareUrl = shareStep?.sessionId
+    ? `${origin}/session/${shareStep.sessionId}`
     : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -40,20 +44,27 @@ export default function Setup() {
       const session = await createSessionMutation.mutateAsync({
         data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
       });
-      saveSession(session.id);
-      setShareStep({ sessionId: session.id, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
+      const sessionId = session?.id;
+      if (!sessionId) {
+        toast({ title: "Something went wrong", description: "Session was created but no ID was returned. Please try again.", variant: "destructive" });
+        return;
+      }
+      saveSession(sessionId);
+      setShareStep({ sessionId, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
     } catch (err: any) {
-      toast({ title: "Failed to create session", description: err.message, variant: "destructive" });
+      toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
     }
   };
 
   const handleCopy = async () => {
+    if (!shareUrl) return;
     await navigator.clipboard.writeText(shareUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleNativeShare = async () => {
+    if (!shareUrl) return;
     try {
       await navigator.share({ title: 'Before We Say I Do', url: shareUrl });
     } catch {
@@ -62,7 +73,7 @@ export default function Setup() {
   };
 
   const handleStartAsPartner1 = () => {
-    if (!shareStep) return;
+    if (!shareStep?.sessionId) return;
     localStorage.setItem(`bwsid_role_${shareStep.sessionId}`, 'partner1');
     setLocation(`/session/${shareStep.sessionId}`);
   };
@@ -149,13 +160,17 @@ export default function Setup() {
               </CardHeader>
               <CardContent className="space-y-6 mt-2">
                 <div className="flex gap-2">
-                  <div className="flex-1 bg-muted/50 border border-primary/15 rounded-xl px-4 py-3 text-sm text-muted-foreground font-mono truncate select-all">
-                    {shareUrl}
+                  <div className="flex-1 bg-muted/50 border border-primary/15 rounded-xl px-4 py-3 text-sm font-mono truncate select-all">
+                    {shareUrl
+                      ? <span className="text-muted-foreground">{shareUrl}</span>
+                      : <span className="text-destructive/70 italic">Link unavailable — please go back and try again</span>
+                    }
                   </div>
                   <Button
                     variant="outline"
                     size="icon"
                     onClick={handleCopy}
+                    disabled={!shareUrl}
                     className="shrink-0 h-12 w-12 rounded-xl border-primary/20"
                   >
                     {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
@@ -166,6 +181,7 @@ export default function Setup() {
                   <Button
                     variant="outline"
                     onClick={handleNativeShare}
+                    disabled={!shareUrl}
                     className="w-full h-12 rounded-xl border-primary/20 gap-2"
                   >
                     <Share2 className="w-4 h-4" />
@@ -184,6 +200,7 @@ export default function Setup() {
 
                 <Button
                   onClick={handleStartAsPartner1}
+                  disabled={!shareUrl}
                   className="w-full h-14 text-base rounded-xl gap-2"
                 >
                   I'm {shareStep.partner1Name} — Start my session
