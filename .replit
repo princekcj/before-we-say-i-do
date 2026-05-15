@@ -9,7 +9,8 @@ id = "artifacts/mockup-sandbox"
 [deployment]
 router = "application"
 deploymentTarget = "autoscale"
-run = ["gunicorn", "--bind", "0.0.0.0:5000", "main:app"]
+run = ["bash", "-c", "cd artifacts/api-server && gunicorn --bind=0.0.0.0:5000 --reuse-port --workers=2 app:app"]
+build = ["bash", "-c", "cd artifacts/before-we-say-i-do && pnpm run build"]
 
 [deployment.postBuild]
 args = ["pnpm", "store", "prune"]

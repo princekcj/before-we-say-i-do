@@ -10,13 +10,15 @@ from datetime import datetime, timezone
 
 import psycopg2
 import psycopg2.extras
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory, send_file
 from flask_cors import CORS
 import anthropic
 
 logging.basicConfig(level=logging.INFO)
 
-app = Flask(__name__)
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "before-we-say-i-do", "dist", "public")
+
+app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="")
 CORS(app)
 
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
@@ -521,7 +523,18 @@ def format_analysis(row):
     }
 
 
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def serve_spa(path):
+    if path.startswith("api/"):
+        return jsonify({"error": "Not found"}), 404
+    full_path = os.path.join(app.static_folder, path)
+    if path and os.path.exists(full_path):
+        return send_from_directory(app.static_folder, path)
+    return send_from_directory(app.static_folder, "index.html")
+
+
 if __name__ == "__main__":
     init_db()
-    port = int(os.environ.get("PORT", 8080))
+    port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=False)
