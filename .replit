@@ -10,7 +10,7 @@ id = "artifacts/mockup-sandbox"
 router = "application"
 deploymentTarget = "autoscale"
 run = ["gunicorn", "--bind", "0.0.0.0:5000", "main:app"]
-build = ["bash", "-c", "cd artifacts/before-we-say-i-do && pnpm run build"]
+build = ["bash", "-c", "pnpm install && cd artifacts/before-we-say-i-do && pnpm run build"]
 
 [deployment.postBuild]
 args = ["pnpm", "store", "prune"]
