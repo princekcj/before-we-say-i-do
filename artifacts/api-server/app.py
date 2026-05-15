@@ -19,6 +19,9 @@ logging.basicConfig(level=logging.INFO)
 app = Flask(__name__)
 CORS(app)
 
+# In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
+typing_presence: dict = {}
+
 DATABASE_URL = os.environ["DATABASE_URL"]
 AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
 AI_API_KEY = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_API_KEY", "dummy")
@@ -292,6 +295,30 @@ def join_waitlist():
         logging.error(f"Waitlist email failed: {exc}")
 
     return jsonify({"success": True}), 201
+
+
+# ── Presence / Typing ────────────────────────────────────────────────────────
+
+@app.post("/api/sessions/<session_id>/typing")
+def update_typing(session_id):
+    body = request.get_json()
+    partner = body.get("partner")
+    if partner not in ("partner1", "partner2"):
+        return jsonify({"error": "invalid partner"}), 400
+    if session_id not in typing_presence:
+        typing_presence[session_id] = {}
+    typing_presence[session_id][partner] = datetime.now(timezone.utc).timestamp()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/sessions/<session_id>/presence")
+def get_presence(session_id):
+    now = datetime.now(timezone.utc).timestamp()
+    presence = typing_presence.get(session_id, {})
+    return jsonify({
+        "partner1Typing": (now - presence.get("partner1", 0)) < 3,
+        "partner2Typing": (now - presence.get("partner2", 0)) < 3,
+    })
 
 
 # ── Category Analysis ─────────────────────────────────────────────────────────

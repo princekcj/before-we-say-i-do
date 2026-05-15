@@ -1,21 +1,34 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useCreateSession } from '@workspace/api-client-react';
 import { useLocalSession } from '@/hooks/use-local-session';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
+import { Copy, Check, Share2, ArrowRight } from 'lucide-react';
+
+type ShareStep = {
+  sessionId: string;
+  partner1Name: string;
+  partner2Name: string;
+};
 
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
   const createSessionMutation = useCreateSession();
   const { toast } = useToast();
-  
+
   const [partner1, setPartner1] = useState('');
   const [partner2, setPartner2] = useState('');
+  const [shareStep, setShareStep] = useState<ShareStep | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const shareUrl = shareStep
+    ? `${window.location.origin}/session/${shareStep.sessionId}`
+    : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,67 +36,169 @@ export default function Setup() {
       toast({ title: "Names required", description: "Please enter both names to continue.", variant: "destructive" });
       return;
     }
-
     try {
       const session = await createSessionMutation.mutateAsync({
         data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
       });
       saveSession(session.id);
-      setLocation(`/session/${session.id}`);
+      setShareStep({ sessionId: session.id, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
     } catch (err: any) {
       toast({ title: "Failed to create session", description: err.message, variant: "destructive" });
     }
   };
 
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(shareUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      await navigator.share({ title: 'Before We Say I Do', url: shareUrl });
+    } catch {
+      handleCopy();
+    }
+  };
+
+  const handleStartAsPartner1 = () => {
+    if (!shareStep) return;
+    localStorage.setItem(`bwsid_role_${shareStep.sessionId}`, 'partner1');
+    setLocation(`/session/${shareStep.sessionId}`);
+  };
+
   return (
     <div className="min-h-screen flex items-center justify-center p-6 bg-background">
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="w-full max-w-lg"
-      >
-        <Card className="border-primary/20 shadow-2xl shadow-primary/5">
-          <CardHeader className="text-center pb-2">
-            <span className="text-primary font-semibold tracking-widest text-xs uppercase mb-2 block">Welcome</span>
-            <CardTitle className="text-4xl">Who is joining?</CardTitle>
-            <CardDescription className="text-lg mt-4">
-              Enter your names to personalize your journey together.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-8 mt-6">
-              <div className="space-y-6">
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2 ml-2">Partner 1</label>
-                  <Input 
-                    value={partner1}
-                    onChange={e => setPartner1(e.target.value)}
-                    placeholder="Enter name"
-                    className="font-serif text-xl"
-                  />
+      <AnimatePresence mode="wait">
+
+        {!shareStep ? (
+          <motion.div
+            key="names"
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: -20 }}
+            transition={{ duration: 0.5, ease: "easeOut" }}
+            className="w-full max-w-lg"
+          >
+            <Card className="border-primary/20 shadow-2xl shadow-primary/5">
+              <CardHeader className="text-center pb-2">
+                <span className="text-primary font-semibold tracking-widest text-xs uppercase mb-2 block">Welcome</span>
+                <CardTitle className="text-4xl">Who is joining?</CardTitle>
+                <CardDescription className="text-lg mt-4">
+                  Enter your names to personalize your journey together.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSubmit} className="space-y-8 mt-6">
+                  <div className="space-y-6">
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2 ml-2">Partner 1</label>
+                      <Input
+                        value={partner1}
+                        onChange={e => setPartner1(e.target.value)}
+                        placeholder="Enter name"
+                        className="font-serif text-xl"
+                        autoFocus
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2 ml-2">Partner 2</label>
+                      <Input
+                        value={partner2}
+                        onChange={e => setPartner2(e.target.value)}
+                        placeholder="Enter name"
+                        className="font-serif text-xl"
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    type="submit"
+                    className="w-full h-16 text-lg rounded-xl"
+                    disabled={createSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
+                  >
+                    {createSessionMutation.isPending ? "Preparing..." : "Create Session"}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="share"
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: -20 }}
+            transition={{ duration: 0.5, ease: "easeOut" }}
+            className="w-full max-w-lg"
+          >
+            <Card className="border-primary/20 shadow-2xl shadow-primary/5">
+              <CardHeader className="text-center pb-2">
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ type: "spring", delay: 0.2 }}
+                  className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"
+                >
+                  <Share2 className="w-7 h-7 text-primary" />
+                </motion.div>
+                <CardTitle className="text-3xl">Share with {shareStep.partner2Name}</CardTitle>
+                <CardDescription className="text-base mt-3">
+                  Send this link so {shareStep.partner2Name} can join on their own device.
+                  You'll each answer on your own phone or computer.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6 mt-2">
+                <div className="flex gap-2">
+                  <div className="flex-1 bg-muted/50 border border-primary/15 rounded-xl px-4 py-3 text-sm text-muted-foreground font-mono truncate select-all">
+                    {shareUrl}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={handleCopy}
+                    className="shrink-0 h-12 w-12 rounded-xl border-primary/20"
+                  >
+                    {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+                  </Button>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2 ml-2">Partner 2</label>
-                  <Input 
-                    value={partner2}
-                    onChange={e => setPartner2(e.target.value)}
-                    placeholder="Enter name"
-                    className="font-serif text-xl"
-                  />
+
+                {'share' in navigator && (
+                  <Button
+                    variant="outline"
+                    onClick={handleNativeShare}
+                    className="w-full h-12 rounded-xl border-primary/20 gap-2"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share Link
+                  </Button>
+                )}
+
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-primary/10" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase tracking-wider text-muted-foreground/50">
+                    <span className="bg-background px-3">Then</span>
+                  </div>
                 </div>
-              </div>
-              <Button 
-                type="submit" 
-                className="w-full h-16 text-lg rounded-xl"
-                disabled={createSessionMutation.isPending}
-              >
-                {createSessionMutation.isPending ? "Preparing..." : "Start Our Conversation"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </motion.div>
+
+                <Button
+                  onClick={handleStartAsPartner1}
+                  className="w-full h-14 text-base rounded-xl gap-2"
+                >
+                  I'm {shareStep.partner1Name} — Start my session
+                  <ArrowRight className="w-4 h-4" />
+                </Button>
+
+                <p className="text-center text-xs text-muted-foreground/60 leading-relaxed">
+                  {shareStep.partner2Name} will be asked to identify themselves when they open the link.
+                </p>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+      </AnimatePresence>
     </div>
   );
 }
