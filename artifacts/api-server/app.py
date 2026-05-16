@@ -27,8 +27,33 @@ typing_presence: dict = {}
 DB_WRITE_ATTEMPTS = 3
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL environment variable is required but not set.")
+PG_ENV_VARS = ("PGDATABASE", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD")
+
+
+def has_pg_env_config():
+    return all(os.environ.get(name) for name in PG_ENV_VARS)
+
+
+def describe_db_config():
+    if DATABASE_URL:
+        return "DATABASE_URL"
+    if has_pg_env_config():
+        return "PGDATABASE/PGHOST/PGPORT/PGUSER/PGPASSWORD"
+    return None
+
+
+def missing_db_config_message():
+    return (
+        "Database connection is not configured. Set DATABASE_URL or all of "
+        "PGDATABASE, PGHOST, PGPORT, PGUSER, and PGPASSWORD."
+    )
+
+
+if not describe_db_config():
+    logging.warning(
+        "%s Database-backed API routes will return errors until it is configured.",
+        missing_db_config_message(),
+    )
 
 # Support both Replit AI Integrations and a standard ANTHROPIC_API_KEY for non-Replit deployments
 AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
@@ -51,10 +76,34 @@ anthropic_client = anthropic.Anthropic(
 
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+    if DATABASE_URL:
+        return psycopg2.connect(
+            DATABASE_URL,
+            cursor_factory=psycopg2.extras.RealDictCursor,
+            connect_timeout=5,
+        )
+
+    if has_pg_env_config():
+        return psycopg2.connect(
+            dbname=os.environ["PGDATABASE"],
+            host=os.environ["PGHOST"],
+            port=os.environ["PGPORT"],
+            user=os.environ["PGUSER"],
+            password=os.environ["PGPASSWORD"],
+            cursor_factory=psycopg2.extras.RealDictCursor,
+            connect_timeout=5,
+        )
+
+    raise RuntimeError(missing_db_config_message())
 
 
 def init_db():
+    db_config = describe_db_config()
+    if not db_config:
+        logging.warning("Skipping database initialization. %s", missing_db_config_message())
+        return False
+
+    logging.info("Initializing database using %s configuration.", db_config)
     conn = get_db()
     try:
         with conn, conn.cursor() as cur:
@@ -131,6 +180,8 @@ def init_db():
             """)
     finally:
         conn.close()
+
+    return True
 
 
 def serialize(row):
@@ -664,6 +715,10 @@ def serve_spa(path):
 
 
 if __name__ == "__main__":
-    init_db()
+    try:
+        init_db()
+    except Exception:
+        logging.exception("Database initialization failed; starting web server anyway.")
+
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=False)

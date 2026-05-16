@@ -1,9 +1,15 @@
 """Gunicorn entrypoint for the full Flask + Vite application."""
 
+import logging
+
 from app import app, init_db
 
-# Ensure persisted-session routes have their tables before the first request.
-init_db()
+# Try to prepare persisted-session tables, but do not block the web server from
+# binding its port when the database is temporarily unavailable during deploys.
+try:
+    init_db()
+except Exception:
+    logging.exception("Database initialization failed; starting web server anyway.")
 
 if __name__ == "__main__":
     import os
