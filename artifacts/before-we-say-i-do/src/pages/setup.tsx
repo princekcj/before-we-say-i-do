@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useEnsureSession } from '@workspace/api-client-react';
+import { useCreateSession } from '@workspace/api-client-react';
 import { useLocalSession } from '@/hooks/use-local-session';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -90,7 +90,7 @@ function readHeader(headers: Headers | undefined, key: string) {
 function logCreateSessionFailure(error: unknown) {
   const err = error as CreateSessionDebugError;
 
-  console.error('[create-session] PUT /api/sessions failed', {
+  console.error('[create-session] API request failed', {
     message: err?.message,
     method: err?.method,
     url: err?.url,
@@ -122,7 +122,7 @@ async function retry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
-  const ensureSessionMutation = useEnsureSession();
+  const createSessionMutation = useCreateSession();
   const { toast } = useToast();
 
   const [partner1, setPartner1] = useState('');
@@ -147,8 +147,7 @@ export default function Setup() {
         partner1Name: trimmedPartner1,
         partner2Name: trimmedPartner2,
       };
-      const session = await retry(() => ensureSessionMutation.mutateAsync({
-        id: clientSessionId,
+      const session = await retry(() => createSessionMutation.mutateAsync({
         data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 },
       }));
 
@@ -232,9 +231,9 @@ export default function Setup() {
                   <Button
                     type="submit"
                     className="w-full h-16 text-lg rounded-xl"
-                    disabled={ensureSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
+                    disabled={createSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
                   >
-                    {ensureSessionMutation.isPending ? "Saving session..." : "Create Session"}
+                    {createSessionMutation.isPending ? "Saving session..." : "Create Session"}
                   </Button>
                 </form>
               </CardContent>
