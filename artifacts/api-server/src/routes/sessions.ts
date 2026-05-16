@@ -4,6 +4,8 @@ import { randomUUID } from "crypto";
 import { db, sessionsTable, answersTable, analysisTable } from "@workspace/db";
 import {
   CreateSessionBody,
+  EnsureSessionBody,
+  EnsureSessionParams,
   UpdateSessionBody,
   SaveAnswerBody,
   GetSessionParams,
@@ -15,6 +17,56 @@ import { anthropic } from "@workspace/integrations-anthropic-ai";
 
 const router: IRouter = Router();
 
+const DB_WRITE_ATTEMPTS = 3;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withDbRetry<T>(operation: string, fn: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= DB_WRITE_ATTEMPTS; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      console.error(`${operation} attempt ${attempt}/${DB_WRITE_ATTEMPTS} failed`, error);
+
+      if (attempt < DB_WRITE_ATTEMPTS) {
+        await sleep(250 * attempt);
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+type SessionInput = {
+  id: string;
+  partner1Name: string;
+  partner2Name: string;
+};
+
+async function persistSession({ id, partner1Name, partner2Name }: SessionInput) {
+  return withDbRetry(`persist session ${id}`, async () => {
+    const [session] = await db
+      .insert(sessionsTable)
+      .values({ id, partner1Name, partner2Name })
+      .onConflictDoUpdate({
+        target: sessionsTable.id,
+        set: { partner1Name, partner2Name, updatedAt: new Date() },
+      })
+      .returning();
+
+    if (!session) {
+      throw new Error(`Session persistence returned no row for ${id}`);
+    }
+
+    return session;
+  });
+}
+
 router.post("/sessions", async (req, res): Promise<void> => {
   const parsed = CreateSessionBody.safeParse(req.body);
   if (!parsed.success) {
@@ -22,13 +74,35 @@ router.post("/sessions", async (req, res): Promise<void> => {
     return;
   }
 
-  const id = randomUUID();
-  const [session] = await db
-    .insert(sessionsTable)
-    .values({ id, ...parsed.data })
-    .returning();
+  const id = parsed.data.id ?? randomUUID();
 
-  res.status(201).json(session);
+  try {
+    const session = await persistSession({ ...parsed.data, id });
+    res.status(201).json(session);
+  } catch {
+    res.status(503).json({ error: "Could not persist session to the database. Please try again." });
+  }
+});
+
+router.put("/sessions/:id", async (req, res): Promise<void> => {
+  const params = EnsureSessionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+
+  const parsed = EnsureSessionBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  try {
+    const session = await persistSession({ ...parsed.data, id: params.data.id });
+    res.json(session);
+  } catch {
+    res.status(503).json({ error: "Could not persist session to the database. Please try again." });
+  }
 });
 
 router.get("/sessions/:id", async (req, res): Promise<void> => {
