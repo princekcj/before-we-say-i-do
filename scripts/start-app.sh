@@ -44,6 +44,7 @@ start_split() {
   export FRONTEND_PORT
   export VITE_API_PROXY_TARGET="${VITE_API_PROXY_TARGET:-http://127.0.0.1:${API_PORT}}"
 
+  echo "Using split-port mode: frontend ${HOST}:${FRONTEND_PORT}, API ${HOST}:${API_PORT}"
   echo "Starting Flask API on ${HOST}:${API_PORT}"
   start_api &
   api_pid=$!
