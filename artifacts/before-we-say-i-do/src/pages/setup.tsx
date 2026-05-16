@@ -15,6 +15,20 @@ type ShareStep = {
   partner2Name: string;
 };
 
+function buildShareUrl(sessionId: string) {
+  const path = `/session/${sessionId}`;
+
+  if (typeof window === 'undefined') {
+    return path;
+  }
+
+  try {
+    return new URL(path, window.location.href).href;
+  } catch {
+    return `${window.location.origin}${path}`;
+  }
+}
+
 function createClientSessionId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -57,13 +71,7 @@ export default function Setup() {
   const [shareStep, setShareStep] = useState<ShareStep | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const origin = typeof window !== 'undefined'
-    ? (window.location.origin || window.location.href.replace(/\/$/, ''))
-    : '';
-
-  const shareUrl = shareStep?.sessionId
-    ? `${origin}/session/${shareStep.sessionId}`
-    : '';
+  const shareUrl = shareStep?.sessionId ? buildShareUrl(shareStep.sessionId) : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +87,7 @@ export default function Setup() {
         id: clientSessionId,
         data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 },
       }));
-      const sessionId = session.id;
+      const sessionId = session.id || clientSessionId;
       saveSession(sessionId);
       setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
     } catch (err: any) {
