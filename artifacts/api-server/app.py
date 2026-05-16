@@ -4,6 +4,7 @@ import uuid
 import re
 import logging
 import smtplib
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ CORS(app)
 
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
 typing_presence: dict = {}
+DB_WRITE_ATTEMPTS = 3
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if not DATABASE_URL:
@@ -141,6 +143,81 @@ def serialize(row):
     return d
 
 
+def get_json_body():
+    return request.get_json(silent=True) or {}
+
+
+def normalize_session_id(candidate=None):
+    if candidate:
+        try:
+            return str(uuid.UUID(str(candidate).strip()))
+        except (TypeError, ValueError):
+            logging.warning("Ignoring invalid client session id: %s", candidate)
+
+    return str(uuid.uuid4())
+
+
+def persist_session_row(session_id: str, partner1: str, partner2: str):
+    last_error = None
+
+    for attempt in range(1, DB_WRITE_ATTEMPTS + 1):
+        conn = None
+        try:
+            conn = get_db()
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO sessions (id, partner1_name, partner2_name,
+                        current_question_index, completed, created_at, updated_at)
+                    VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                        partner1_name = EXCLUDED.partner1_name,
+                        partner2_name = EXCLUDED.partner2_name,
+                        updated_at = NOW()
+                    RETURNING *
+                    """,
+                    (session_id, partner1, partner2),
+                )
+                row = cur.fetchone()
+
+            if row:
+                return row
+
+            raise RuntimeError("Session write returned no row")
+        except Exception as exc:
+            last_error = exc
+            logging.exception(
+                "Session persistence attempt %s/%s failed for %s",
+                attempt,
+                DB_WRITE_ATTEMPTS,
+                session_id,
+            )
+
+            if isinstance(exc, psycopg2.Error):
+                try:
+                    init_db()
+                except Exception:
+                    logging.exception("Schema repair failed while retrying session persistence")
+
+            if attempt < DB_WRITE_ATTEMPTS:
+                time.sleep(0.25 * attempt)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    raise RuntimeError(f"Could not persist session {session_id}") from last_error
+
+
+def persist_session_response(session_id: str, partner1: str, partner2: str, status_code: int):
+    try:
+        row = persist_session_row(session_id, partner1, partner2)
+    except Exception:
+        logging.exception("Create-session failed after all database persistence attempts")
+        return jsonify({"error": "Could not persist session to the database. Please try again."}), 503
+
+    return jsonify(format_session(row)), status_code
+
+
 # ── Email helper ──────────────────────────────────────────────────────────────
 
 def send_waitlist_email(name: str, email: str):
@@ -206,7 +283,16 @@ def create_session():
     finally:
         conn.close()
 
-    return jsonify(format_session(row)), 201
+
+@app.put("/api/sessions/<session_id>")
+def ensure_session(session_id):
+    body = get_json_body()
+    partner1 = body.get("partner1Name", "").strip()
+    partner2 = body.get("partner2Name", "").strip()
+    if not partner1 or not partner2:
+        return jsonify({"error": "partner1Name and partner2Name are required"}), 400
+
+    return persist_session_response(normalize_session_id(session_id), partner1, partner2, 200)
 
 
 @app.get("/api/sessions/<session_id>")

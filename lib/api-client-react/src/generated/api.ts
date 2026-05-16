@@ -200,6 +200,94 @@ export const useCreateSession = <
 };
 
 /**
+ * Creates or updates a session using a client-known id so the frontend can retry persistence without losing the creator's session id.
+ * @summary Ensure a couple session is persisted with a known id
+ */
+export const getEnsureSessionUrl = (id: string) => {
+  return `/api/sessions/${id}`;
+};
+
+export const ensureSession = async (
+  id: string,
+  createSessionBody: CreateSessionBody,
+  options?: RequestInit,
+): Promise<Session> => {
+  return customFetch<Session>(getEnsureSessionUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createSessionBody),
+  });
+};
+
+export const getEnsureSessionMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof ensureSession>>,
+    TError,
+    { id: string; data: BodyType<CreateSessionBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof ensureSession>>,
+  TError,
+  { id: string; data: BodyType<CreateSessionBody> },
+  TContext
+> => {
+  const mutationKey = ["ensureSession"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof ensureSession>>,
+    { id: string; data: BodyType<CreateSessionBody> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return ensureSession(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type EnsureSessionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof ensureSession>>
+>;
+export type EnsureSessionMutationBody = BodyType<CreateSessionBody>;
+export type EnsureSessionMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Ensure a couple session is persisted with a known id
+ */
+export const useEnsureSession = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof ensureSession>>,
+    TError,
+    { id: string; data: BodyType<CreateSessionBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof ensureSession>>,
+  TError,
+  { id: string; data: BodyType<CreateSessionBody> },
+  TContext
+> => {
+  return useMutation(getEnsureSessionMutationOptions(options));
+};
+
+/**
  * @summary Get session with all answers
  */
 export const getGetSessionUrl = (id: string) => {
