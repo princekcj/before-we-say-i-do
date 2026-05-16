@@ -177,6 +177,9 @@ components:
     CreateSessionBody:
       type: object
       properties:
+        id:
+          type: string
+          description: Optional client-generated session id used to guarantee the creator can persist a session id immediately.
         partner1Name:
           type: string
         partner2Name:

@@ -19,6 +19,12 @@ export const HealthCheckResponse = zod.object({
  * @summary Create a new couple session
  */
 export const CreateSessionBody = zod.object({
+  id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional client-generated session id used to guarantee the creator can persist a session id immediately.",
+    ),
   partner1Name: zod.string(),
   partner2Name: zod.string(),
 });
