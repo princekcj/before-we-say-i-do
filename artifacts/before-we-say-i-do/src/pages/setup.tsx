@@ -72,6 +72,35 @@ function assertPersistedSession(
   }
 }
 
+type CreateSessionDebugError = {
+  message?: string;
+  method?: string;
+  url?: string;
+  status?: number;
+  statusText?: string;
+  headers?: Headers;
+  rawBody?: string;
+  data?: unknown;
+};
+
+function readHeader(headers: Headers | undefined, key: string) {
+  return headers?.get(key) ?? undefined;
+}
+
+function logCreateSessionFailure(error: unknown) {
+  const err = error as CreateSessionDebugError;
+
+  console.error('[create-session] PUT /api/sessions failed', {
+    message: err?.message,
+    method: err?.method,
+    url: err?.url,
+    status: err?.status,
+    statusText: err?.statusText,
+    contentType: readHeader(err?.headers, 'content-type'),
+    responseBody: err?.rawBody ?? err?.data,
+  });
+}
+
 async function retry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
   let lastError: unknown;
 
@@ -127,8 +156,10 @@ export default function Setup() {
 
       saveSession(clientSessionId);
       setShareStep(expectedSession);
-    } catch (err: any) {
-      toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
+    } catch (err: unknown) {
+      logCreateSessionFailure(err);
+      const message = err instanceof Error ? err.message : "Please check your connection and try again.";
+      toast({ title: "Failed to create session", description: message, variant: "destructive" });
     }
   };
 
