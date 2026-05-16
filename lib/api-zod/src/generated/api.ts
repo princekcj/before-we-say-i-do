@@ -19,8 +19,43 @@ export const HealthCheckResponse = zod.object({
  * @summary Create a new couple session
  */
 export const CreateSessionBody = zod.object({
+  id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional client-generated session id used to guarantee the creator can persist a session id immediately.",
+    ),
   partner1Name: zod.string(),
   partner2Name: zod.string(),
+});
+
+/**
+ * Creates or updates a session using a client-known id so the frontend can retry persistence without losing the creator's session id.
+ * @summary Ensure a couple session is persisted with a known id
+ */
+export const EnsureSessionParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const EnsureSessionBody = zod.object({
+  id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional client-generated session id used to guarantee the creator can persist a session id immediately.",
+    ),
+  partner1Name: zod.string(),
+  partner2Name: zod.string(),
+});
+
+export const EnsureSessionResponse = zod.object({
+  id: zod.string(),
+  partner1Name: zod.string(),
+  partner2Name: zod.string(),
+  currentQuestionIndex: zod.number(),
+  completed: zod.boolean(),
+  createdAt: zod.date(),
+  updatedAt: zod.date(),
 });
 
 /**

@@ -4,6 +4,7 @@ import uuid
 import re
 import logging
 import smtplib
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ CORS(app)
 
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
 typing_presence: dict = {}
+DB_WRITE_ATTEMPTS = 3
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if not DATABASE_URL:
@@ -91,6 +93,41 @@ def init_db():
                     email TEXT NOT NULL UNIQUE,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+
+                -- Replit deployments often keep the same Postgres database across
+                -- code iterations. CREATE TABLE IF NOT EXISTS does not add columns
+                -- to tables created by older app versions, so apply idempotent
+                -- migrations before any create-session request can hit a missing
+                -- column such as sessions.updated_at.
+                ALTER TABLE sessions
+                    ADD COLUMN IF NOT EXISTS partner1_name TEXT,
+                    ADD COLUMN IF NOT EXISTS partner2_name TEXT,
+                    ADD COLUMN IF NOT EXISTS current_question_index INTEGER NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS completed BOOLEAN NOT NULL DEFAULT FALSE,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE answers
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS question_index INTEGER,
+                    ADD COLUMN IF NOT EXISTS partner TEXT,
+                    ADD COLUMN IF NOT EXISTS answer_text TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE analysis
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS partner1_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS partner2_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS couple_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS pop_culture_couple TEXT,
+                    ADD COLUMN IF NOT EXISTS pop_culture_justification TEXT,
+                    ADD COLUMN IF NOT EXISTS connection_suggestions TEXT[],
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE waitlist
+                    ADD COLUMN IF NOT EXISTS name TEXT,
+                    ADD COLUMN IF NOT EXISTS email TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
             """)
     finally:
         conn.close()
@@ -104,6 +141,81 @@ def serialize(row):
         if isinstance(v, datetime):
             d[k] = v.isoformat()
     return d
+
+
+def get_json_body():
+    return request.get_json(silent=True) or {}
+
+
+def normalize_session_id(candidate=None):
+    if candidate:
+        try:
+            return str(uuid.UUID(str(candidate).strip()))
+        except (TypeError, ValueError):
+            logging.warning("Ignoring invalid client session id: %s", candidate)
+
+    return str(uuid.uuid4())
+
+
+def persist_session_row(session_id: str, partner1: str, partner2: str):
+    last_error = None
+
+    for attempt in range(1, DB_WRITE_ATTEMPTS + 1):
+        conn = None
+        try:
+            conn = get_db()
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO sessions (id, partner1_name, partner2_name,
+                        current_question_index, completed, created_at, updated_at)
+                    VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                        partner1_name = EXCLUDED.partner1_name,
+                        partner2_name = EXCLUDED.partner2_name,
+                        updated_at = NOW()
+                    RETURNING *
+                    """,
+                    (session_id, partner1, partner2),
+                )
+                row = cur.fetchone()
+
+            if row:
+                return row
+
+            raise RuntimeError("Session write returned no row")
+        except Exception as exc:
+            last_error = exc
+            logging.exception(
+                "Session persistence attempt %s/%s failed for %s",
+                attempt,
+                DB_WRITE_ATTEMPTS,
+                session_id,
+            )
+
+            if isinstance(exc, psycopg2.Error):
+                try:
+                    init_db()
+                except Exception:
+                    logging.exception("Schema repair failed while retrying session persistence")
+
+            if attempt < DB_WRITE_ATTEMPTS:
+                time.sleep(0.25 * attempt)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    raise RuntimeError(f"Could not persist session {session_id}") from last_error
+
+
+def persist_session_response(session_id: str, partner1: str, partner2: str, status_code: int):
+    try:
+        row = persist_session_row(session_id, partner1, partner2)
+    except Exception:
+        logging.exception("Create-session failed after all database persistence attempts")
+        return jsonify({"error": "Could not persist session to the database. Please try again."}), 503
+
+    return jsonify(format_session(row)), status_code
 
 
 # ── Email helper ──────────────────────────────────────────────────────────────
@@ -144,30 +256,25 @@ def health_check():
 
 @app.post("/api/sessions")
 def create_session():
-    body = request.get_json()
+    body = get_json_body()
     partner1 = body.get("partner1Name", "").strip()
     partner2 = body.get("partner2Name", "").strip()
     if not partner1 or not partner2:
         return jsonify({"error": "partner1Name and partner2Name are required"}), 400
 
-    session_id = str(uuid.uuid4())
-    conn = get_db()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO sessions (id, partner1_name, partner2_name,
-                    current_question_index, completed, created_at, updated_at)
-                VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
-                RETURNING *
-                """,
-                (session_id, partner1, partner2),
-            )
-            row = cur.fetchone()
-    finally:
-        conn.close()
+    session_id = normalize_session_id(body.get("id"))
+    return persist_session_response(session_id, partner1, partner2, 201)
 
-    return jsonify(format_session(row)), 201
+
+@app.put("/api/sessions/<session_id>")
+def ensure_session(session_id):
+    body = get_json_body()
+    partner1 = body.get("partner1Name", "").strip()
+    partner2 = body.get("partner2Name", "").strip()
+    if not partner1 or not partner2:
+        return jsonify({"error": "partner1Name and partner2Name are required"}), 400
+
+    return persist_session_response(normalize_session_id(session_id), partner1, partner2, 200)
 
 
 @app.get("/api/sessions/<session_id>")
@@ -199,7 +306,7 @@ def get_session(session_id):
 
 @app.patch("/api/sessions/<session_id>")
 def update_session(session_id):
-    body = request.get_json()
+    body = get_json_body()
     updates = {}
     if "currentQuestionIndex" in body:
         updates["current_question_index"] = int(body["currentQuestionIndex"])
@@ -232,7 +339,7 @@ def update_session(session_id):
 
 @app.post("/api/sessions/<session_id>/answers")
 def save_answer(session_id):
-    body = request.get_json()
+    body = get_json_body()
     question_index = body.get("questionIndex")
     partner = body.get("partner")
     answer_text = body.get("answerText", "").strip()
@@ -283,7 +390,7 @@ def save_answer(session_id):
 
 @app.post("/api/waitlist")
 def join_waitlist():
-    body = request.get_json()
+    body = get_json_body()
     name = (body.get("name") or "").strip()
     email = (body.get("email") or "").strip()
 
@@ -293,15 +400,23 @@ def join_waitlist():
     conn = get_db()
     try:
         with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO waitlist (name, email, created_at)
-                VALUES (%s, %s, NOW())
-                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-                RETURNING id
-                """,
-                (name, email),
-            )
+            cur.execute("SELECT id FROM waitlist WHERE email = %s", (email,))
+            existing = cur.fetchone()
+
+            if existing:
+                cur.execute(
+                    "UPDATE waitlist SET name = %s WHERE id = %s RETURNING id",
+                    (name, existing["id"]),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO waitlist (name, email, created_at)
+                    VALUES (%s, %s, NOW())
+                    RETURNING id
+                    """,
+                    (name, email),
+                )
     finally:
         conn.close()
 
@@ -317,7 +432,7 @@ def join_waitlist():
 
 @app.post("/api/sessions/<session_id>/typing")
 def update_typing(session_id):
-    body = request.get_json()
+    body = get_json_body()
     partner = body.get("partner")
     if partner not in ("partner1", "partner2"):
         return jsonify({"error": "invalid partner"}), 400
@@ -341,7 +456,7 @@ def get_presence(session_id):
 
 @app.post("/api/sessions/<session_id>/analyze-category")
 def analyze_category(session_id):
-    body = request.get_json()
+    body = get_json_body()
     category = body.get("category", "")
     partner1_name = body.get("partner1Name", "Partner 1")
     partner2_name = body.get("partner2Name", "Partner 2")

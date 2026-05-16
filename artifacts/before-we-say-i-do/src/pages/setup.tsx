@@ -15,6 +15,53 @@ type ShareStep = {
   partner2Name: string;
 };
 
+function createClientSessionId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (char) =>
+    (
+      Number(char) ^
+      (Math.random() * 16) >> (Number(char) / 4)
+    ).toString(16),
+  );
+}
+
+function getPersistedSessionId(session: unknown) {
+  if (!session || typeof session !== 'object') return null;
+
+  const id = (session as { id?: unknown }).id;
+  return typeof id === 'string' && id.trim() ? id : null;
+}
+
+async function persistSessionFallback(
+  method: 'POST' | 'PUT',
+  url: string,
+  payload: { id: string; partner1Name: string; partner2Name: string },
+) {
+  const response = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => null) as unknown;
+
+  if (!response.ok) {
+    const message = data && typeof data === 'object' && 'error' in data
+      ? String((data as { error: unknown }).error)
+      : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+
+  const sessionId = getPersistedSessionId(data);
+  if (!sessionId) {
+    throw new Error('Create-session response did not include a persisted session id.');
+  }
+
+  return sessionId;
+}
+
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
@@ -41,17 +88,45 @@ export default function Setup() {
       return;
     }
     try {
-      const session = await createSessionMutation.mutateAsync({
-        data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
-      });
-      const sessionId = typeof session === 'object' && session !== null ? session.id : undefined;
+      const clientSessionId = createClientSessionId();
+      const trimmedPartner1 = partner1.trim();
+      const trimmedPartner2 = partner2.trim();
+      const payload = { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 };
+      let sessionId: string | null = null;
+      const persistenceErrors: string[] = [];
+
+      try {
+        const session = await createSessionMutation.mutateAsync({ data: payload });
+        sessionId = getPersistedSessionId(session);
+        if (!sessionId) {
+          throw new Error('Create-session response did not include a persisted session id.');
+        }
+      } catch (err: any) {
+        persistenceErrors.push(err?.message ?? 'Generated API client create-session request failed.');
+      }
+
+      const fallbackAttempts: Array<() => Promise<string>> = [
+        () => persistSessionFallback('POST', '/api/sessions', payload),
+        () => persistSessionFallback('PUT', `/api/sessions/${clientSessionId}`, payload),
+      ];
+
+      for (const attempt of fallbackAttempts) {
+        if (sessionId) break;
+        try {
+          sessionId = await attempt();
+        } catch (err: any) {
+          persistenceErrors.push(err?.message ?? 'Fallback create-session request failed.');
+        }
+      }
+
       if (!sessionId) {
         throw new Error(
-          "The API returned an invalid create-session response. Make sure /api/sessions is served by the Flask backend, not the Vite frontend.",
+          `We could not confirm your session was saved to the database. ${persistenceErrors.join(' ')}`.trim(),
         );
       }
+
       saveSession(sessionId);
-      setShareStep({ sessionId, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
+      setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
     } catch (err: any) {
       toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
     }
