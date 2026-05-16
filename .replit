@@ -9,7 +9,7 @@ id = "artifacts/mockup-sandbox"
 [deployment]
 router = "application"
 deploymentTarget = "autoscale"
-run = ["gunicorn", "--bind", "0.0.0.0:5000", "main:app"]
+run = ["bash", "scripts/start-app.sh"]
 build = ["bash", "-c", "pnpm install && cd artifacts/before-we-say-i-do && pnpm run build"]
 
 [deployment.postBuild]
@@ -21,31 +21,6 @@ runButton = "Project"
 
 [[workflows.workflow]]
 name = "Project"
-mode = "parallel"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "Start Backend"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "Start Frontend"
-
-[[workflows.workflow]]
-name = "Start Backend"
-author = "agent"
-
-[workflows.workflow.metadata]
-outputType = "console"
-
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "gunicorn --bind 0.0.0.0:8000 --reuse-port --reload main:app"
-waitForPort = 8000
-
-[[workflows.workflow]]
-name = "Start Frontend"
 author = "agent"
 
 [workflows.workflow.metadata]
@@ -53,7 +28,7 @@ outputType = "webview"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cd artifacts/before-we-say-i-do && pnpm run dev"
+args = "pnpm run start"
 waitForPort = 5000
 
 [agent]

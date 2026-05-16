@@ -44,10 +44,11 @@ export default function Setup() {
       const session = await createSessionMutation.mutateAsync({
         data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
       });
-      const sessionId = session?.id;
+      const sessionId = typeof session === 'object' && session !== null ? session.id : undefined;
       if (!sessionId) {
-        toast({ title: "Something went wrong", description: "Session was created but no ID was returned. Please try again.", variant: "destructive" });
-        return;
+        throw new Error(
+          "The API returned an invalid create-session response. Make sure /api/sessions is served by the Flask backend, not the Vite frontend.",
+        );
       }
       saveSession(sessionId);
       setShareStep({ sessionId, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
