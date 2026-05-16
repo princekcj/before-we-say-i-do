@@ -7,6 +7,8 @@
  */
 
 export interface CreateSessionBody {
+  /** Optional client-generated session id used to guarantee the creator can persist a session id immediately. */
+  id?: string;
   partner1Name: string;
   partner2Name: string;
 }

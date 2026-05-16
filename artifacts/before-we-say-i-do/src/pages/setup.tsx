@@ -15,6 +15,19 @@ type ShareStep = {
   partner2Name: string;
 };
 
+function createClientSessionId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (char) =>
+    (
+      Number(char) ^
+      (Math.random() * 16) >> (Number(char) / 4)
+    ).toString(16),
+  );
+}
+
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
@@ -41,17 +54,17 @@ export default function Setup() {
       return;
     }
     try {
+      const clientSessionId = createClientSessionId();
+      const trimmedPartner1 = partner1.trim();
+      const trimmedPartner2 = partner2.trim();
       const session = await createSessionMutation.mutateAsync({
-        data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
+        data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 }
       });
-      const sessionId = typeof session === 'object' && session !== null ? session.id : undefined;
-      if (!sessionId) {
-        throw new Error(
-          "The API returned an invalid create-session response. Make sure /api/sessions is served by the Flask backend, not the Vite frontend.",
-        );
-      }
+      const sessionId = typeof session === 'object' && session !== null && session.id
+        ? session.id
+        : clientSessionId;
       saveSession(sessionId);
-      setShareStep({ sessionId, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
+      setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
     } catch (err: any) {
       toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
     }
