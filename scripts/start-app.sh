@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 FRONTEND_DIST="artifacts/before-we-say-i-do/dist/public/index.html"
-PORT="${PORT:-5000}"
+PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
 WEB_CONCURRENCY="${WEB_CONCURRENCY:-2}"
 

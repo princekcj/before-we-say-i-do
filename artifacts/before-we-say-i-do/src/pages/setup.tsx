@@ -42,6 +42,36 @@ function createClientSessionId() {
   );
 }
 
+function assertPersistedSession(
+  value: unknown,
+  expected: ShareStep,
+): void {
+  if (!value || typeof value !== 'object') {
+    throw new Error('The server did not return session details. Please try again.');
+  }
+
+  const session = value as Partial<ShareStep>;
+
+  if (session.sessionId) {
+    // ShareStep-shaped values are already normalized by this helper's caller.
+    return;
+  }
+
+  const apiSession = value as {
+    id?: unknown;
+    partner1Name?: unknown;
+    partner2Name?: unknown;
+  };
+
+  if (
+    apiSession.id !== expected.sessionId ||
+    apiSession.partner1Name !== expected.partner1Name ||
+    apiSession.partner2Name !== expected.partner2Name
+  ) {
+    throw new Error('The session was not confirmed by the database. Please try again.');
+  }
+}
+
 async function retry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
   let lastError: unknown;
 
@@ -83,13 +113,20 @@ export default function Setup() {
       const clientSessionId = createClientSessionId();
       const trimmedPartner1 = partner1.trim();
       const trimmedPartner2 = partner2.trim();
+      const expectedSession = {
+        sessionId: clientSessionId,
+        partner1Name: trimmedPartner1,
+        partner2Name: trimmedPartner2,
+      };
       const session = await retry(() => ensureSessionMutation.mutateAsync({
         id: clientSessionId,
         data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 },
       }));
-      const sessionId = session.id || clientSessionId;
-      saveSession(sessionId);
-      setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
+
+      assertPersistedSession(session, expectedSession);
+
+      saveSession(clientSessionId);
+      setShareStep(expectedSession);
     } catch (err: any) {
       toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
     }
