@@ -2,6 +2,9 @@ entrypoint = "main.py"
 modules = ["nodejs-24", "python-3.11", "postgresql-16"]
 
 [[artifacts]]
+id = "artifacts/before-we-say-i-do"
+
+[[artifacts]]
 id = "artifacts/api-server"
 
 [[artifacts]]
@@ -48,3 +51,7 @@ packages = ["glibcLocales", "openssl", "postgresql"]
 [[ports]]
 localPort = 8000
 externalPort = 80
+
+[[ports]]
+localPort = 5000
+externalPort = 3000

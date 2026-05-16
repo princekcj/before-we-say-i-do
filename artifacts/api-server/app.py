@@ -318,6 +318,7 @@ def create_session():
 
 
 @app.put("/api/sessions/<session_id>")
+@app.post("/api/sessions/<session_id>")
 def ensure_session(session_id):
     body = get_json_body()
     partner1 = body.get("partner1Name", "").strip()
