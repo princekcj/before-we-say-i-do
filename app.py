@@ -10,9 +10,30 @@ import os
 import sys
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent
-API_SERVER_DIR = ROOT_DIR / "artifacts" / "api-server"
-API_SERVER_APP = API_SERVER_DIR / "app.py"
+
+def find_api_server_app() -> tuple[Path, Path]:
+    """Find the artifact Flask app from common Replit/Git checkout layouts."""
+
+    candidates: list[Path] = []
+    roots = [Path(__file__).resolve().parent, Path.cwd().resolve()]
+
+    for root in roots:
+        candidates.append(root / "artifacts" / "api-server" / "app.py")
+        candidates.append(root / "before-we-say-i-do" / "artifacts" / "api-server" / "app.py")
+
+        for parent in root.parents:
+            candidates.append(parent / "artifacts" / "api-server" / "app.py")
+            candidates.append(parent / "before-we-say-i-do" / "artifacts" / "api-server" / "app.py")
+
+    for candidate in candidates:
+        if candidate.is_file() and candidate.resolve() != Path(__file__).resolve():
+            return candidate.parent, candidate
+
+    searched = "\n".join(str(candidate) for candidate in candidates)
+    raise RuntimeError(f"Unable to find API server app.py. Searched:\n{searched}")
+
+
+API_SERVER_DIR, API_SERVER_APP = find_api_server_app()
 
 # The artifact app imports sibling modules/dependencies relative to its folder.
 if str(API_SERVER_DIR) not in sys.path:

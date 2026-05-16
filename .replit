@@ -1,3 +1,4 @@
+entrypoint = "main.py"
 modules = ["nodejs-24", "python-3.11", "postgresql-16"]
 
 [[artifacts]]
@@ -29,7 +30,7 @@ outputType = "webview"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "pnpm run start"
-waitForPort = 5000
+waitForPort = 8000
 
 [agent]
 stack = "FLASK_VANILLA_JS"
@@ -45,5 +46,5 @@ channel = "stable-25_05"
 packages = ["glibcLocales", "openssl", "postgresql"]
 
 [[ports]]
-localPort = 5000
+localPort = 8000
 externalPort = 80

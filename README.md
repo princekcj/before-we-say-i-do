@@ -21,7 +21,7 @@ Install these on your server or choose a cloud image that already includes them:
 | Variable | Required | Description |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | PostgreSQL connection string used by the Flask backend. |
-| `PORT` | Usually set by cloud | Port for the web server. Defaults to `5000` if not set. |
+| `PORT` | Usually set by cloud | Port for the web server. Defaults to `8000` if not set. |
 | `HOST` | No | Bind host. Defaults to `0.0.0.0`. |
 | `WEB_CONCURRENCY` | No | Gunicorn worker count. Defaults to `2`. |
 | `ANTHROPIC_API_KEY` | For AI analysis | Standard Anthropic key for non-Replit deployments. |
@@ -56,7 +56,7 @@ pnpm run start
 `pnpm run start` runs `scripts/start-app.sh`. The script checks that the Vite production bundle exists, builds it if needed, then starts Flask through Gunicorn:
 
 ```bash
-python -m gunicorn --bind "${HOST:-0.0.0.0}:${PORT:-5000}" --workers "${WEB_CONCURRENCY:-2}" main:app
+python -m gunicorn --bind "${HOST:-0.0.0.0}:${PORT:-8000}" --workers "${WEB_CONCURRENCY:-2}" main:app
 ```
 
 So backend and frontend are served by the same process and same public origin. API requests like `POST /api/sessions` go to Flask, while page routes like `/setup` or `/session/:id` fall back to the Vite `index.html`.
@@ -71,14 +71,14 @@ pnpm run build:frontend
 pnpm run start
 ```
 
-Open `http://localhost:5000` unless you set a different `PORT`.
+Open `http://localhost:8000` unless you set a different `PORT`.
 
 ## Smoke test session creation
 
 After the app is running locally or deployed, verify the create-session API with:
 
 ```bash
-pnpm run smoke:create-session -- http://localhost:5000
+pnpm run smoke:create-session -- http://localhost:8000
 ```
 
 For a deployed server:
