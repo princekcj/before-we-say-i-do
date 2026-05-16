@@ -6,6 +6,17 @@ import path from "path";
 const isDev = process.env.NODE_ENV !== "production";
 const isReplit = process.env.REPL_ID !== undefined;
 const basePath = process.env.BASE_PATH || "/";
+const apiProxyTarget =
+  process.env.VITE_API_PROXY_TARGET ||
+  process.env.API_PROXY_TARGET ||
+  "http://localhost:8000";
+
+const apiProxy = {
+  "/api": {
+    target: apiProxyTarget,
+    changeOrigin: true,
+  },
+};
 
 export default defineConfig({
   base: basePath,
@@ -13,9 +24,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     ...(isDev
-      ? [
-          (await import("@replit/vite-plugin-runtime-error-modal")).default(),
-        ]
+      ? [(await import("@replit/vite-plugin-runtime-error-modal")).default()]
       : []),
     ...(isDev && isReplit
       ? [
@@ -33,7 +42,12 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
-      "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
+      "@assets": path.resolve(
+        import.meta.dirname,
+        "..",
+        "..",
+        "attached_assets",
+      ),
     },
     dedupe: ["react", "react-dom"],
   },
@@ -43,24 +57,21 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    port: 5000,
-    strictPort: false,
+    port: Number(process.env.FRONTEND_PORT || 5000),
+    strictPort: true,
     host: "0.0.0.0",
     allowedHosts: true,
-    proxy: {
-      "/api": {
-        target: "http://localhost:8000",
-        changeOrigin: true,
-      },
-    },
+    proxy: apiProxy,
     fs: {
       strict: true,
       deny: ["**/.*"],
     },
   },
   preview: {
-    port: 5000,
+    port: Number(process.env.FRONTEND_PORT || 5000),
+    strictPort: true,
     host: "0.0.0.0",
     allowedHosts: true,
+    proxy: apiProxy,
   },
 });
