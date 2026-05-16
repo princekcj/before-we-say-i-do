@@ -28,40 +28,6 @@ function createClientSessionId() {
   );
 }
 
-function getPersistedSessionId(session: unknown) {
-  if (!session || typeof session !== 'object') return null;
-
-  const id = (session as { id?: unknown }).id;
-  return typeof id === 'string' && id.trim() ? id : null;
-}
-
-async function persistSessionFallback(
-  method: 'POST' | 'PUT',
-  url: string,
-  payload: { id: string; partner1Name: string; partner2Name: string },
-) {
-  const response = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => null) as unknown;
-
-  if (!response.ok) {
-    const message = data && typeof data === 'object' && 'error' in data
-      ? String((data as { error: unknown }).error)
-      : `HTTP ${response.status}`;
-    throw new Error(message);
-  }
-
-  const sessionId = getPersistedSessionId(data);
-  if (!sessionId) {
-    throw new Error('Create-session response did not include a persisted session id.');
-  }
-
-  return sessionId;
-}
-
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
@@ -91,40 +57,12 @@ export default function Setup() {
       const clientSessionId = createClientSessionId();
       const trimmedPartner1 = partner1.trim();
       const trimmedPartner2 = partner2.trim();
-      const payload = { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 };
-      let sessionId: string | null = null;
-      const persistenceErrors: string[] = [];
-
-      try {
-        const session = await createSessionMutation.mutateAsync({ data: payload });
-        sessionId = getPersistedSessionId(session);
-        if (!sessionId) {
-          throw new Error('Create-session response did not include a persisted session id.');
-        }
-      } catch (err: any) {
-        persistenceErrors.push(err?.message ?? 'Generated API client create-session request failed.');
-      }
-
-      const fallbackAttempts: Array<() => Promise<string>> = [
-        () => persistSessionFallback('POST', '/api/sessions', payload),
-        () => persistSessionFallback('PUT', `/api/sessions/${clientSessionId}`, payload),
-      ];
-
-      for (const attempt of fallbackAttempts) {
-        if (sessionId) break;
-        try {
-          sessionId = await attempt();
-        } catch (err: any) {
-          persistenceErrors.push(err?.message ?? 'Fallback create-session request failed.');
-        }
-      }
-
-      if (!sessionId) {
-        throw new Error(
-          `We could not confirm your session was saved to the database. ${persistenceErrors.join(' ')}`.trim(),
-        );
-      }
-
+      const session = await createSessionMutation.mutateAsync({
+        data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 }
+      });
+      const sessionId = typeof session === 'object' && session !== null && session.id
+        ? session.id
+        : clientSessionId;
       saveSession(sessionId);
       setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
     } catch (err: any) {

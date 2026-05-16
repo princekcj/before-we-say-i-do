@@ -256,14 +256,32 @@ def health_check():
 
 @app.post("/api/sessions")
 def create_session():
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     partner1 = body.get("partner1Name", "").strip()
     partner2 = body.get("partner2Name", "").strip()
     if not partner1 or not partner2:
         return jsonify({"error": "partner1Name and partner2Name are required"}), 400
 
-    session_id = normalize_session_id(body.get("id"))
-    return persist_session_response(session_id, partner1, partner2, 201)
+    requested_id = (body.get("id") or "").strip()
+    try:
+        session_id = str(uuid.UUID(requested_id)) if requested_id else str(uuid.uuid4())
+    except ValueError:
+        session_id = str(uuid.uuid4())
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO sessions (id, partner1_name, partner2_name,
+                    current_question_index, completed, created_at, updated_at)
+                VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
+                RETURNING *
+                """,
+                (session_id, partner1, partner2),
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
 
 
 @app.put("/api/sessions/<session_id>")
@@ -306,7 +324,7 @@ def get_session(session_id):
 
 @app.patch("/api/sessions/<session_id>")
 def update_session(session_id):
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     updates = {}
     if "currentQuestionIndex" in body:
         updates["current_question_index"] = int(body["currentQuestionIndex"])
@@ -339,7 +357,7 @@ def update_session(session_id):
 
 @app.post("/api/sessions/<session_id>/answers")
 def save_answer(session_id):
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     question_index = body.get("questionIndex")
     partner = body.get("partner")
     answer_text = body.get("answerText", "").strip()
@@ -390,7 +408,7 @@ def save_answer(session_id):
 
 @app.post("/api/waitlist")
 def join_waitlist():
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     name = (body.get("name") or "").strip()
     email = (body.get("email") or "").strip()
 
@@ -432,7 +450,7 @@ def join_waitlist():
 
 @app.post("/api/sessions/<session_id>/typing")
 def update_typing(session_id):
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     partner = body.get("partner")
     if partner not in ("partner1", "partner2"):
         return jsonify({"error": "invalid partner"}), 400
@@ -456,7 +474,7 @@ def get_presence(session_id):
 
 @app.post("/api/sessions/<session_id>/analyze-category")
 def analyze_category(session_id):
-    body = get_json_body()
+    body = request.get_json(silent=True) or {}
     category = body.get("category", "")
     partner1_name = body.get("partner1Name", "Partner 1")
     partner2_name = body.get("partner2Name", "Partner 2")
