@@ -1,11 +1,11 @@
 # Before We Say I Do
 
-A React + Vite frontend served by a Python Flask backend. In production, the Flask app serves both:
+A React + Vite frontend with a Python Flask backend. By default the app starts two local services:
 
-- the JSON API under `/api/*`
-- the built Vite frontend from `artifacts/before-we-say-i-do/dist/public`
+- Vite frontend preview on port `5000`
+- Flask/Gunicorn JSON API on port `8000`
 
-That means the full app can run on any cloud server with **one start command**.
+The Vite server proxies `/api/*` to Flask, so the browser still talks to one frontend origin. A backward-compatible single-process mode is also available when you want Flask to serve the built frontend and API from the same port.
 
 ## Runtime requirements
 
@@ -18,16 +18,20 @@ Install these on your server or choose a cloud image that already includes them:
 
 ## Required environment variables
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string used by the Flask backend. |
-| `PORT` | Usually set by cloud | Port for the web server. Defaults to `8000` if not set. |
-| `HOST` | No | Bind host. Defaults to `0.0.0.0`. |
-| `WEB_CONCURRENCY` | No | Gunicorn worker count. Defaults to `2`. |
-| `ANTHROPIC_API_KEY` | For AI analysis | Standard Anthropic key for non-Replit deployments. |
-| `AI_INTEGRATIONS_ANTHROPIC_API_KEY` | Replit only | Replit AI integration key alternative. |
-| `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Replit only | Replit AI proxy base URL. |
-| `SMTP_USER` / `SMTP_PASSWORD` | Optional | Enables waitlist notification email. |
+| Variable                             | Required                     | Description                                                                                                                                   |
+| ------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                       | Yes                          | PostgreSQL connection string used by the Flask backend.                                                                                       |
+| `API_PORT`                           | No                           | Flask/Gunicorn API port in split mode. Defaults to `8000`.                                                                                    |
+| `FRONTEND_PORT`                      | No                           | Vite frontend port in split mode. Defaults to `5000`.                                                                                         |
+| `VITE_API_PROXY_TARGET`              | No                           | Frontend proxy target for `/api/*`. Defaults to `http://127.0.0.1:${API_PORT}` from the start script, or `http://localhost:8000` in raw Vite. |
+| `START_MODE`                         | No                           | `split` starts frontend and API on separate ports. `single` serves everything from Flask. Defaults to `split`.                                |
+| `PORT`                               | Single mode / cloud fallback | Port for the single Flask web server when `START_MODE=single`. Defaults to `8000` if not set.                                                 |
+| `HOST`                               | No                           | Bind host. Defaults to `0.0.0.0`.                                                                                                             |
+| `WEB_CONCURRENCY`                    | No                           | Gunicorn worker count. Defaults to `2`.                                                                                                       |
+| `ANTHROPIC_API_KEY`                  | For AI analysis              | Standard Anthropic key for non-Replit deployments.                                                                                            |
+| `AI_INTEGRATIONS_ANTHROPIC_API_KEY`  | Replit only                  | Replit AI integration key alternative.                                                                                                        |
+| `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Replit only                  | Replit AI proxy base URL.                                                                                                                     |
+| `SMTP_USER` / `SMTP_PASSWORD`        | Optional                     | Enables waitlist notification email.                                                                                                          |
 
 Creating sessions only requires `DATABASE_URL`; AI analysis additionally requires an Anthropic key.
 
@@ -47,19 +51,28 @@ pnpm run build:frontend
 
 ## One command to start the full app
 
-Use this as the cloud server start command:
+Use this as the cloud server start command when you want separate frontend and backend ports:
 
 ```bash
 pnpm run start
 ```
 
-`pnpm run start` runs `scripts/start-app.sh`. The script checks that the Vite production bundle exists, builds it if needed, then starts Flask through Gunicorn:
+`pnpm run start` runs `scripts/start-app.sh` with `START_MODE=split` by default. The script checks that the Vite production bundle exists, builds it if needed, then starts both services:
 
 ```bash
-python -m gunicorn --bind "${HOST:-0.0.0.0}:${PORT:-8000}" --workers "${WEB_CONCURRENCY:-2}" main:app
+python -m gunicorn --bind "${HOST:-0.0.0.0}:${API_PORT:-8000}" --workers "${WEB_CONCURRENCY:-2}" main:app
+pnpm --filter @workspace/before-we-say-i-do exec vite preview --host "${HOST:-0.0.0.0}" --port "${FRONTEND_PORT:-5000}" --strictPort
 ```
 
-So backend and frontend are served by the same process and same public origin. API requests like `POST /api/sessions` go to Flask, while page routes like `/setup` or `/session/:id` fall back to the Vite `index.html`.
+Open the frontend on port `5000`; Vite proxies API requests like `POST /api/sessions` to Flask on port `8000`. This keeps the API private to the workspace while the frontend is the browser-facing service.
+
+If a host only supports one public port, use the backward-compatible single-port mode:
+
+```bash
+START_MODE=single pnpm run start
+```
+
+In single mode, Flask serves both `/api/*` and the built frontend from `artifacts/before-we-say-i-do/dist/public`.
 
 ## Local production-style run
 
@@ -71,14 +84,14 @@ pnpm run build:frontend
 pnpm run start
 ```
 
-Open `http://localhost:8000` unless you set a different `PORT`.
+Open `http://localhost:5000` for the frontend. The API listens at `http://localhost:8000` and is proxied by Vite for `/api/*` requests.
 
 ## Smoke test session creation
 
 After the app is running locally or deployed, verify the create-session API with:
 
 ```bash
-pnpm run smoke:create-session -- http://localhost:8000
+pnpm run smoke:create-session -- http://localhost:5000
 ```
 
 For a deployed server:
