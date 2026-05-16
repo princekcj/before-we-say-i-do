@@ -51,6 +51,12 @@ init_db = api_server_app.init_db
 
 
 if __name__ == "__main__":
-    init_db()
+    try:
+        init_db()
+    except Exception:
+        import logging
+
+        logging.exception("Database initialization failed; starting web server anyway.")
+
     port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=False)
