@@ -256,32 +256,14 @@ def health_check():
 
 @app.post("/api/sessions")
 def create_session():
-    body = request.get_json(silent=True) or {}
+    body = get_json_body()
     partner1 = body.get("partner1Name", "").strip()
     partner2 = body.get("partner2Name", "").strip()
     if not partner1 or not partner2:
         return jsonify({"error": "partner1Name and partner2Name are required"}), 400
 
-    requested_id = (body.get("id") or "").strip()
-    try:
-        session_id = str(uuid.UUID(requested_id)) if requested_id else str(uuid.uuid4())
-    except ValueError:
-        session_id = str(uuid.uuid4())
-    conn = get_db()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO sessions (id, partner1_name, partner2_name,
-                    current_question_index, completed, created_at, updated_at)
-                VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
-                RETURNING *
-                """,
-                (session_id, partner1, partner2),
-            )
-            row = cur.fetchone()
-    finally:
-        conn.close()
+    session_id = normalize_session_id(body.get("id"))
+    return persist_session_response(session_id, partner1, partner2, 201)
 
 
 @app.put("/api/sessions/<session_id>")

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useCreateSession } from '@workspace/api-client-react';
+import { useEnsureSession } from '@workspace/api-client-react';
 import { useLocalSession } from '@/hooks/use-local-session';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -28,10 +28,28 @@ function createClientSessionId() {
   );
 }
 
+async function retry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+
+      if (attempt < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
-  const createSessionMutation = useCreateSession();
+  const ensureSessionMutation = useEnsureSession();
   const { toast } = useToast();
 
   const [partner1, setPartner1] = useState('');
@@ -57,12 +75,11 @@ export default function Setup() {
       const clientSessionId = createClientSessionId();
       const trimmedPartner1 = partner1.trim();
       const trimmedPartner2 = partner2.trim();
-      const session = await createSessionMutation.mutateAsync({
-        data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 }
-      });
-      const sessionId = typeof session === 'object' && session !== null && session.id
-        ? session.id
-        : clientSessionId;
+      const session = await retry(() => ensureSessionMutation.mutateAsync({
+        id: clientSessionId,
+        data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 },
+      }));
+      const sessionId = session.id;
       saveSession(sessionId);
       setShareStep({ sessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 });
     } catch (err: any) {
@@ -139,9 +156,9 @@ export default function Setup() {
                   <Button
                     type="submit"
                     className="w-full h-16 text-lg rounded-xl"
-                    disabled={createSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
+                    disabled={ensureSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
                   >
-                    {createSessionMutation.isPending ? "Preparing..." : "Create Session"}
+                    {ensureSessionMutation.isPending ? "Saving session..." : "Create Session"}
                   </Button>
                 </form>
               </CardContent>
