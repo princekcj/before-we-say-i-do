@@ -17,9 +17,15 @@ import anthropic
 
 logging.basicConfig(level=logging.INFO)
 
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "before-we-say-i-do", "dist", "public")
+STATIC_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "before-we-say-i-do", "dist", "public")
+)
+# Only enable Flask's static-file serving when the built frontend is co-located
+# (single-process mode). In Replit artifact mode the static files are served by
+# a separate handler and STATIC_DIR won't exist inside the API container.
+_static_folder = STATIC_DIR if os.path.isdir(STATIC_DIR) else None
 
-app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="")
+app = Flask(__name__, static_folder=_static_folder, static_url_path="")
 CORS(app)
 
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
@@ -707,12 +713,26 @@ def format_analysis(row):
 @app.route("/", defaults={"path": ""})
 @app.route("/<path:path>")
 def serve_spa(path):
-    if path.startswith("api/"):
+    # Let all /api paths fall through to proper API routes or return 404.
+    # This covers both bare "api" and "api/..." prefixes.
+    if path == "api" or path.startswith("api/"):
         return jsonify({"error": "Not found"}), 404
-    full_path = os.path.join(app.static_folder, path)
-    if path and os.path.exists(full_path):
-        return send_from_directory(app.static_folder, path)
-    return send_from_directory(app.static_folder, "index.html")
+
+    static_dir = app.static_folder
+    if not static_dir or not os.path.isdir(static_dir):
+        # Artifact mode: static files served by Replit's static handler, not Flask.
+        return jsonify({"error": "Not found"}), 404
+
+    # Serve the requested static asset, or fall back to index.html for SPA routing.
+    try:
+        if path:
+            candidate = os.path.join(static_dir, path)
+            if os.path.isfile(candidate):
+                return send_from_directory(static_dir, path)
+        return send_from_directory(static_dir, "index.html")
+    except Exception:
+        logging.exception("Error serving static file: %s", path)
+        return jsonify({"error": "Not found"}), 404
 
 
 if __name__ == "__main__":
