@@ -28,9 +28,11 @@ def has_credentials():
 
 
 def parse_price_to_cents(price):
-    """CJ prices often arrive as a range string like '6.43 -- 7.35'.
+    """Convert a gift's already-marked-up display price (a plain decimal
+    string like "29.40", produced by cj_dropshipping.apply_markup) to cents.
 
-    Charge the higher end of the range so we never sell below CJ's cost.
+    Also tolerates a raw range string like '6.43 -- 7.35' by taking the
+    higher end, in case a caller passes an unmarked-up price by mistake.
     """
     if price is None:
         return None

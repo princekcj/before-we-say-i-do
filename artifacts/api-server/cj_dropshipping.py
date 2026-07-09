@@ -12,12 +12,35 @@ Example env var value:
 
 import logging
 import os
+import re
 import time
 
 import requests
 
 CJ_EMAIL = os.environ.get("CJ_DROPSHIPPING_EMAIL")
 CJ_API_KEY = os.environ.get("CJ_DROPSHIPPING_API_KEY")
+
+# Minimum markup applied on top of CJ's cost price. 300% markup means the
+# sale price is at least 4x CJ's cost (cost + 300% of cost). Kept here so
+# both the displayed price and the Stripe checkout charge stay in sync.
+MARKUP_MULTIPLIER = 4.0
+
+
+def apply_markup(price):
+    """Take CJ's raw price (often a range like '6.43 -- 7.35') and return the
+    marked-up sale price as a plain string, e.g. "29.40".
+
+    Uses the higher end of any range as CJ's cost so we never sell below cost,
+    then multiplies by MARKUP_MULTIPLIER.
+    """
+    if price is None:
+        return None
+    numbers = re.findall(r"\d+\.?\d*", str(price))
+    if not numbers:
+        return None
+    cost = max(float(n) for n in numbers)
+    return f"{cost * MARKUP_MULTIPLIER:.2f}"
+
 
 CJ_BASE_URL = "https://developers.cjdropshipping.com/api2.0/v1"
 
@@ -71,7 +94,8 @@ def _normalize_product(sku, raw, blurb=None):
     if isinstance(image, list):
         image = image[0] if image else ""
 
-    price = raw.get("sellPrice") or raw.get("productSellPrice") or raw.get("price")
+    raw_price = raw.get("sellPrice") or raw.get("productSellPrice") or raw.get("price")
+    price = apply_markup(raw_price)
 
     # Prefer the real pid returned by CJ for the product URL; fall back to the sku.
     pid = raw.get("pid") or sku
