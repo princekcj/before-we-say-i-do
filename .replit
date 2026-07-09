@@ -51,3 +51,8 @@ packages = ["glibcLocales", "openssl", "postgresql"]
 [[ports]]
 localPort = 5000
 externalPort = 80
+
+[userenv]
+
+[userenv.shared]
+CJ_GIFT_PRODUCT_IDS = "CJLX177810013MN"

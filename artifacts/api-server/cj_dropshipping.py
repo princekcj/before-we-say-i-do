@@ -1,13 +1,13 @@
 """Thin client for the CJdropshipping API used to pull gift product data.
 
 Reads product references from the CJ_GIFT_PRODUCT_IDS env var (a comma-
-separated list of CJ product IDs you can edit yourself, optionally with a
+separated list of CJ product SKUs you can edit yourself, optionally with a
 "|blurb" suffix per item) and fetches live product name/image/price from
 CJdropshipping so they can be displayed as gift suggestions on the results
 page.
 
 Example env var value:
-  CJ_GIFT_PRODUCT_IDS=abc123,def456|A cozy gift for movie nights,ghi789
+  CJ_GIFT_PRODUCT_IDS=CJLX177810013MN,CJAB123456|A cozy gift for movie nights
 """
 
 import logging
@@ -66,15 +66,18 @@ def _get_access_token():
     return token
 
 
-def _normalize_product(pid, raw, blurb=None):
+def _normalize_product(sku, raw, blurb=None):
     image = raw.get("productImage") or raw.get("productImageSet") or ""
     if isinstance(image, list):
         image = image[0] if image else ""
 
     price = raw.get("sellPrice") or raw.get("productSellPrice") or raw.get("price")
 
+    # Prefer the real pid returned by CJ for the product URL; fall back to the sku.
+    pid = raw.get("pid") or sku
+
     return {
-        "id": pid,
+        "id": sku,
         "name": raw.get("productNameEn") or raw.get("productName") or "Gift Idea",
         "image": image,
         "price": price,
@@ -83,15 +86,15 @@ def _normalize_product(pid, raw, blurb=None):
     }
 
 
-def _fetch_product(pid):
-    cached = _product_cache.get(pid)
+def _fetch_product(sku):
+    cached = _product_cache.get(sku)
     if cached and cached["expires_at"] > time.time():
         return cached["product"]
 
     token = _get_access_token()
     resp = requests.get(
-        f"{CJ_BASE_URL}/product/query",
-        params={"pid": pid},
+        f"{CJ_BASE_URL}/product/list",
+        params={"productSku": sku, "pageNum": 1, "pageSize": 1},
         headers={"CJ-Access-Token": token},
         timeout=10,
     )
@@ -99,10 +102,14 @@ def _fetch_product(pid):
     payload = resp.json()
 
     if not payload.get("result"):
-        raise RuntimeError(f"CJ product query failed for {pid}: {payload.get('message')}")
+        raise RuntimeError(f"CJ product query failed for {sku}: {payload.get('message')}")
 
     data = payload.get("data") or {}
-    return data
+    items = data.get("list") or []
+    if not items:
+        raise RuntimeError(f"CJ product query returned no results for {sku}")
+
+    return items[0]
 
 
 def _parse_product_ids():
