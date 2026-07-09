@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { motion, type Variants } from 'framer-motion';
 import { useGetSession, getGetSessionQueryKey } from '@workspace/api-client-react';
@@ -6,7 +6,16 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useLocalSession } from '@/hooks/use-local-session';
-import { Loader2, CheckCircle2, Sparkles } from 'lucide-react';
+import { Loader2, CheckCircle2, Sparkles, Gift } from 'lucide-react';
+
+interface GiftProduct {
+  id: string;
+  name: string;
+  image: string;
+  price: string | number | null;
+  url: string;
+  blurb?: string | null;
+}
 
 export default function Results() {
   const [match, params] = useRoute('/session/:id/results');
@@ -22,6 +31,19 @@ export default function Results() {
   const [waitlistLoading, setWaitlistLoading] = useState(false);
   const [waitlistDone, setWaitlistDone] = useState(false);
   const [waitlistError, setWaitlistError] = useState('');
+
+  const [gifts, setGifts] = useState<GiftProduct[]>([]);
+  const [giftsLoading, setGiftsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!waitlistDone) return;
+    setGiftsLoading(true);
+    fetch('/api/gifts')
+      .then(res => (res.ok ? res.json() : { gifts: [] }))
+      .then(data => setGifts(data.gifts || []))
+      .catch(() => setGifts([]))
+      .finally(() => setGiftsLoading(false));
+  }, [waitlistDone]);
 
   if (isLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background text-primary"><Loader2 className="h-8 w-8 animate-spin" /></div>;
@@ -208,6 +230,57 @@ export default function Results() {
             </div>
           </div>
         </motion.div>
+
+        {waitlistDone && (giftsLoading || gifts.length > 0) && (
+          <motion.div variants={itemVariants}>
+            <div className="text-center mb-10">
+              <div className="flex items-center justify-center gap-3 mb-4">
+                <Gift className="h-5 w-5 text-primary" />
+                <span className="text-xs font-bold tracking-[0.3em] text-primary uppercase">A Little Something</span>
+              </div>
+              <h3 className="font-serif text-3xl md:text-4xl text-foreground">Gift Ideas for You Two</h3>
+            </div>
+
+            {giftsLoading ? (
+              <div className="flex justify-center py-10">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {gifts.map(gift => (
+                  <a
+                    key={gift.id}
+                    href={gift.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block group"
+                  >
+                    <Card className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow">
+                      {gift.image && (
+                        <div className="aspect-square w-full overflow-hidden bg-muted">
+                          <img
+                            src={gift.image}
+                            alt={gift.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        </div>
+                      )}
+                      <div className="p-5">
+                        <h4 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h4>
+                        {gift.blurb && (
+                          <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
+                        )}
+                        {gift.price && (
+                          <p className="text-primary font-semibold">${gift.price}</p>
+                        )}
+                      </div>
+                    </Card>
+                  </a>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
 
         <motion.div variants={itemVariants} className="pt-8 pb-10 text-center flex flex-col items-center">
           <p className="font-serif text-2xl text-primary mb-8 italic">May your journey be beautiful.</p>

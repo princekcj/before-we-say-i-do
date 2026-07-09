@@ -15,6 +15,8 @@ from flask import Flask, request, jsonify, send_from_directory, send_file
 from flask_cors import CORS
 import anthropic
 
+from cj_dropshipping import get_gift_products
+
 logging.basicConfig(level=logging.INFO)
 
 STATIC_DIR = os.path.abspath(
@@ -484,6 +486,19 @@ def join_waitlist():
         logging.error(f"Waitlist email failed: {exc}")
 
     return jsonify({"success": True}), 201
+
+
+# ── Gift Suggestions (CJdropshipping) ───────────────────────────────────────
+
+@app.get("/api/gifts")
+def list_gifts():
+    try:
+        gifts = get_gift_products()
+    except Exception as exc:
+        logging.error(f"Failed to load gift products: {exc}")
+        return jsonify({"gifts": []})
+
+    return jsonify({"gifts": gifts})
 
 
 # ── Presence / Typing ────────────────────────────────────────────────────────
