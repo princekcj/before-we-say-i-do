@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
-import { useRoute, useLocation } from 'wouter';
+import { useRoute, useLocation, useSearch } from 'wouter';
 import { motion, type Variants } from 'framer-motion';
 import { useGetSession, getGetSessionQueryKey } from '@workspace/api-client-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useLocalSession } from '@/hooks/use-local-session';
-import { Loader2, CheckCircle2, Sparkles, Gift } from 'lucide-react';
+import { Loader2, CheckCircle2, Sparkles, Gift, ShoppingBag } from 'lucide-react';
 
 interface GiftProduct {
   id: string;
@@ -15,6 +15,11 @@ interface GiftProduct {
   price: string | number | null;
   url: string;
   blurb?: string | null;
+}
+
+interface OrderStatus {
+  status: string;
+  productName?: string;
 }
 
 export default function Results() {
@@ -34,16 +39,73 @@ export default function Results() {
 
   const [gifts, setGifts] = useState<GiftProduct[]>([]);
   const [giftsLoading, setGiftsLoading] = useState(false);
+  const [buyingSku, setBuyingSku] = useState<string | null>(null);
+  const [buyError, setBuyError] = useState('');
+
+  const search = useSearch();
+  const searchParams = new URLSearchParams(search);
+  const checkoutState = searchParams.get('checkout');
+  const checkoutSessionId = searchParams.get('checkout_session_id');
+  const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
+
+  const showGiftsSection = waitlistDone || !!checkoutState;
 
   useEffect(() => {
-    if (!waitlistDone) return;
+    if (!showGiftsSection) return;
     setGiftsLoading(true);
     fetch('/api/gifts')
       .then(res => (res.ok ? res.json() : { gifts: [] }))
       .then(data => setGifts(data.gifts || []))
       .catch(() => setGifts([]))
       .finally(() => setGiftsLoading(false));
-  }, [waitlistDone]);
+  }, [showGiftsSection]);
+
+  useEffect(() => {
+    if (checkoutState !== 'success' || !checkoutSessionId) return;
+
+    let cancelled = false;
+    let attempts = 0;
+
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const res = await fetch(`/api/orders?checkoutSessionId=${encodeURIComponent(checkoutSessionId)}`);
+        if (res.ok) {
+          const order = await res.json();
+          if (cancelled) return;
+          setOrderStatus({ status: order.status, productName: order.productName });
+          if (order.status === 'fulfilled' || order.status === 'fulfillment_failed' || attempts >= 10) return;
+        }
+      } catch {
+        // ignore, retry below
+      }
+      if (!cancelled && attempts < 10) setTimeout(poll, 2000);
+    };
+
+    poll();
+    return () => { cancelled = true; };
+  }, [checkoutState, checkoutSessionId]);
+
+  const handleBuyGift = async (gift: GiftProduct) => {
+    if (!params?.id) return;
+    setBuyError('');
+    setBuyingSku(gift.id);
+    try {
+      const res = await fetch('/api/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: params.id, sku: gift.id, quantity: 1 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'Could not start checkout. Please try again.');
+      }
+      window.location.href = data.url;
+    } catch (err: any) {
+      setBuyError(err.message || 'Could not start checkout. Please try again.');
+      setBuyingSku(null);
+    }
+  };
 
   if (isLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background text-primary"><Loader2 className="h-8 w-8 animate-spin" /></div>;
@@ -231,7 +293,7 @@ export default function Results() {
           </div>
         </motion.div>
 
-        {waitlistDone && (giftsLoading || gifts.length > 0) && (
+        {showGiftsSection && (giftsLoading || gifts.length > 0 || checkoutState) && (
           <motion.div variants={itemVariants}>
             <div className="text-center mb-10">
               <div className="flex items-center justify-center gap-3 mb-4">
@@ -241,6 +303,38 @@ export default function Results() {
               <h3 className="font-serif text-3xl md:text-4xl text-foreground">Gift Ideas for You Two</h3>
             </div>
 
+            {checkoutState && (
+              <div className="max-w-xl mx-auto mb-8">
+                {checkoutState === 'cancelled' && (
+                  <p className="text-center text-muted-foreground text-sm">Checkout was cancelled — no charge was made.</p>
+                )}
+                {checkoutState === 'success' && (
+                  <div className="flex items-center gap-4 bg-primary/10 border border-primary/30 rounded-2xl px-6 py-5">
+                    {!orderStatus || orderStatus.status === 'pending' || orderStatus.status === 'paid' ? (
+                      <Loader2 className="h-6 w-6 animate-spin text-primary shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="h-6 w-6 text-primary shrink-0" />
+                    )}
+                    <div>
+                      {(!orderStatus || orderStatus.status === 'pending' || orderStatus.status === 'paid') && (
+                        <p className="text-foreground font-medium">Payment received — placing your order with our gift supplier...</p>
+                      )}
+                      {orderStatus?.status === 'fulfilled' && (
+                        <p className="text-foreground font-medium">Your gift is ordered! It'll ship directly to the address you provided.</p>
+                      )}
+                      {orderStatus?.status === 'fulfillment_failed' && (
+                        <p className="text-foreground font-medium">Payment succeeded, but we hit a snag placing the order. We'll follow up by email to sort it out.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {buyError && (
+              <p className="text-center text-red-500 text-sm mb-6">{buyError}</p>
+            )}
+
             {giftsLoading ? (
               <div className="flex justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
@@ -248,14 +342,8 @@ export default function Results() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {gifts.map(gift => (
-                  <a
-                    key={gift.id}
-                    href={gift.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block group"
-                  >
-                    <Card className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow">
+                  <Card key={gift.id} className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
+                    <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
                       {gift.image && (
                         <div className="aspect-square w-full overflow-hidden bg-muted">
                           <img
@@ -265,17 +353,31 @@ export default function Results() {
                           />
                         </div>
                       )}
-                      <div className="p-5">
-                        <h4 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h4>
-                        {gift.blurb && (
-                          <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
+                    </a>
+                    <div className="p-5 flex flex-col flex-1">
+                      <h4 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h4>
+                      {gift.blurb && (
+                        <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
+                      )}
+                      {gift.price && (
+                        <p className="text-primary font-semibold mb-4">${gift.price}</p>
+                      )}
+                      <Button
+                        onClick={() => handleBuyGift(gift)}
+                        disabled={buyingSku === gift.id}
+                        className="mt-auto w-full rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                      >
+                        {buyingSku === gift.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <>
+                            <ShoppingBag className="h-4 w-4 mr-2" />
+                            Buy This Gift
+                          </>
                         )}
-                        {gift.price && (
-                          <p className="text-primary font-semibold">${gift.price}</p>
-                        )}
-                      </div>
-                    </Card>
-                  </a>
+                      </Button>
+                    </div>
+                  </Card>
                 ))}
               </div>
             )}

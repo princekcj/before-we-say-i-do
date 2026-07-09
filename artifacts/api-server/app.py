@@ -15,7 +15,8 @@ from flask import Flask, request, jsonify, send_from_directory, send_file
 from flask_cors import CORS
 import anthropic
 
-from cj_dropshipping import get_gift_products
+from cj_dropshipping import get_gift_products, create_cj_order, _fetch_product, _normalize_product
+import stripe_checkout
 
 logging.basicConfig(level=logging.INFO)
 
@@ -185,6 +186,44 @@ def init_db():
                     ADD COLUMN IF NOT EXISTS name TEXT,
                     ADD COLUMN IF NOT EXISTS email TEXT,
                     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                CREATE TABLE IF NOT EXISTS orders (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                    sku TEXT NOT NULL,
+                    product_name TEXT,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    unit_amount_cents INTEGER,
+                    currency TEXT NOT NULL DEFAULT 'usd',
+                    stripe_checkout_session_id TEXT UNIQUE NOT NULL,
+                    stripe_payment_intent_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    shipping_name TEXT,
+                    shipping_address JSONB,
+                    customer_email TEXT,
+                    cj_order_id TEXT,
+                    cj_error TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                ALTER TABLE orders
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS sku TEXT,
+                    ADD COLUMN IF NOT EXISTS product_name TEXT,
+                    ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1,
+                    ADD COLUMN IF NOT EXISTS unit_amount_cents INTEGER,
+                    ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'usd',
+                    ADD COLUMN IF NOT EXISTS stripe_checkout_session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT,
+                    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending',
+                    ADD COLUMN IF NOT EXISTS shipping_name TEXT,
+                    ADD COLUMN IF NOT EXISTS shipping_address JSONB,
+                    ADD COLUMN IF NOT EXISTS customer_email TEXT,
+                    ADD COLUMN IF NOT EXISTS cj_order_id TEXT,
+                    ADD COLUMN IF NOT EXISTS cj_error TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
             """)
     finally:
         conn.close()
@@ -501,6 +540,174 @@ def list_gifts():
     return jsonify({"gifts": gifts})
 
 
+# ── Gift Checkout (Stripe + CJdropshipping fulfillment) ─────────────────────
+
+def _get_frontend_origin():
+    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    if origin:
+        return origin.rstrip("/").split("/session/")[0]
+    return request.host_url.rstrip("/")
+
+
+@app.post("/api/checkout")
+def create_checkout():
+    if not stripe_checkout.has_credentials():
+        return jsonify({"error": "Checkout is not configured yet."}), 503
+
+    body = get_json_body()
+    session_id = body.get("sessionId")
+    sku = body.get("sku")
+    quantity = int(body.get("quantity") or 1)
+
+    if not session_id or not sku:
+        return jsonify({"error": "sessionId and sku are required"}), 400
+
+    try:
+        raw = _fetch_product(sku)
+    except Exception as exc:
+        logging.error(f"Checkout aborted, could not fetch product {sku}: {exc}")
+        return jsonify({"error": "Could not load that gift right now. Please try again."}), 502
+
+    gift = _normalize_product(sku, raw)
+    unit_amount = stripe_checkout.parse_price_to_cents(gift.get("price"))
+    if not unit_amount:
+        return jsonify({"error": "This gift doesn't have a valid price right now."}), 502
+
+    origin = _get_frontend_origin()
+    success_url = f"{origin}/session/{session_id}/results?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/session/{session_id}/results?checkout=cancelled"
+
+    try:
+        checkout_session = stripe_checkout.create_checkout_session(
+            gift=gift,
+            quantity=quantity,
+            session_id=session_id,
+            success_url=success_url,
+            cancel_url=cancel_url,
+        )
+    except Exception as exc:
+        logging.exception("Failed to create Stripe checkout session")
+        return jsonify({"error": "Could not start checkout. Please try again."}), 502
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO orders (session_id, sku, product_name, quantity, unit_amount_cents,
+                    currency, stripe_checkout_session_id, status, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, 'usd', %s, 'pending', NOW(), NOW())
+                """,
+                (session_id, sku, gift.get("name"), quantity, unit_amount, checkout_session.id),
+            )
+    finally:
+        conn.close()
+
+    return jsonify({"url": checkout_session.url})
+
+
+@app.post("/api/stripe/webhook")
+def stripe_webhook():
+    payload = request.get_data()
+    sig_header = request.headers.get("Stripe-Signature")
+
+    try:
+        event = stripe_checkout.construct_webhook_event(payload, sig_header)
+    except Exception as exc:
+        logging.error(f"Stripe webhook signature verification failed: {exc}")
+        return jsonify({"error": "Invalid signature"}), 400
+
+    if event["type"] == "checkout.session.completed":
+        checkout_session = event["data"]["object"]
+        _fulfill_order(checkout_session)
+
+    return jsonify({"received": True})
+
+
+def _fulfill_order(checkout_session):
+    checkout_session_id = checkout_session.get("id")
+    shipping = stripe_checkout.extract_shipping(checkout_session)
+    payment_intent_id = checkout_session.get("payment_intent")
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE orders SET
+                    status = 'paid',
+                    stripe_payment_intent_id = %s,
+                    shipping_name = %s,
+                    shipping_address = %s,
+                    customer_email = %s,
+                    updated_at = NOW()
+                WHERE stripe_checkout_session_id = %s
+                RETURNING *
+                """,
+                (
+                    payment_intent_id,
+                    shipping.get("name"),
+                    json.dumps(shipping),
+                    shipping.get("email"),
+                    checkout_session_id,
+                ),
+            )
+            order = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not order:
+        logging.error(f"No matching order found for checkout session {checkout_session_id}")
+        return
+
+    order_number = f"BWSID-{order['id']}"
+    try:
+        result = create_cj_order(order_number, order["sku"], order["quantity"], shipping)
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE orders SET status = 'fulfilled', cj_order_id = %s, updated_at = NOW() WHERE id = %s",
+                    (result.get("cjOrderId"), order["id"]),
+                )
+        finally:
+            conn.close()
+    except Exception as exc:
+        logging.exception(f"CJ fulfillment failed for order {order['id']}")
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE orders SET status = 'fulfillment_failed', cj_error = %s, updated_at = NOW() WHERE id = %s",
+                    (str(exc), order["id"]),
+                )
+        finally:
+            conn.close()
+
+
+@app.get("/api/orders")
+def get_order_by_checkout_session():
+    checkout_session_id = request.args.get("checkoutSessionId")
+    if not checkout_session_id:
+        return jsonify({"error": "checkoutSessionId is required"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM orders WHERE stripe_checkout_session_id = %s",
+                (checkout_session_id,),
+            )
+            order = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not order:
+        return jsonify({"error": "Order not found"}), 404
+
+    return jsonify(format_order(order))
+
+
 # ── Presence / Typing ────────────────────────────────────────────────────────
 
 @app.post("/api/sessions/<session_id>/typing")
@@ -693,6 +900,26 @@ def format_session(row):
         "partner2Name": d["partner2_name"],
         "currentQuestionIndex": d["current_question_index"],
         "completed": d["completed"],
+        "createdAt": d["created_at"],
+        "updatedAt": d["updated_at"],
+    }
+
+
+def format_order(row):
+    d = serialize(row)
+    return {
+        "id": d["id"],
+        "sessionId": d["session_id"],
+        "sku": d["sku"],
+        "productName": d["product_name"],
+        "quantity": d["quantity"],
+        "unitAmountCents": d["unit_amount_cents"],
+        "currency": d["currency"],
+        "status": d["status"],
+        "shippingName": d["shipping_name"],
+        "shippingAddress": d["shipping_address"],
+        "customerEmail": d["customer_email"],
+        "cjOrderId": d["cj_order_id"],
         "createdAt": d["created_at"],
         "updatedAt": d["updated_at"],
     }

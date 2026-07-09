@@ -132,6 +132,84 @@ def _parse_product_ids():
     return entries
 
 
+def _fetch_variant_id(pid, sku):
+    """Look up the CJ variant id (vid) for a given product id + sku.
+
+    CJ's order-creation API needs a vid, not a sku, per line item.
+    """
+    token = _get_access_token()
+    resp = requests.get(
+        f"{CJ_BASE_URL}/product/variant/query",
+        params={"pid": pid},
+        headers={"CJ-Access-Token": token},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if not payload.get("result"):
+        raise RuntimeError(f"CJ variant query failed for {pid}: {payload.get('message')}")
+
+    variants = payload.get("data") or []
+    for variant in variants:
+        if variant.get("variantSku") == sku:
+            return variant.get("vid")
+
+    # Fall back to the first variant if there's only one and the sku didn't match exactly
+    if len(variants) == 1:
+        return variants[0].get("vid")
+
+    raise RuntimeError(f"No matching CJ variant found for sku {sku} under product {pid}")
+
+
+def create_cj_order(order_number, sku, quantity, shipping):
+    """Place a real fulfillment order with CJdropshipping for a paid gift.
+
+    `shipping` is a dict with: name, address1, address2, city, province,
+    zip, country_code, phone, email.
+    """
+    if not _has_credentials():
+        raise RuntimeError("CJ_DROPSHIPPING_EMAIL/CJ_DROPSHIPPING_API_KEY must be set to place orders.")
+
+    raw = _fetch_product(sku)
+    pid = raw.get("pid") or sku
+    vid = raw.get("vid") or _fetch_variant_id(pid, sku)
+
+    token = _get_access_token()
+    body = {
+        "orderNumber": order_number,
+        "shippingCustomerName": shipping.get("name"),
+        "shippingCountryCode": shipping.get("country_code"),
+        "shippingProvince": shipping.get("province") or shipping.get("city"),
+        "shippingCity": shipping.get("city"),
+        "shippingAddress": shipping.get("address1"),
+        "shippingAddress2": shipping.get("address2") or "",
+        "shippingZip": shipping.get("zip"),
+        "shippingPhone": shipping.get("phone") or "",
+        "email": shipping.get("email") or "",
+        "fromCountryCode": "CN",
+        "products": [{"vid": vid, "quantity": quantity}],
+    }
+
+    resp = requests.post(
+        f"{CJ_BASE_URL}/shopping/order/createOrderV2",
+        json=body,
+        headers={"CJ-Access-Token": token, "Content-Type": "application/json"},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if not payload.get("result"):
+        raise RuntimeError(f"CJ order creation failed for {order_number}: {payload.get('message')}")
+
+    data = payload.get("data") or {}
+    return {
+        "cjOrderId": data.get("orderId") or data.get("orderNum"),
+        "raw": data,
+    }
+
+
 def get_gift_products():
     """Load configured product references and fetch live data for each."""
     entries = _parse_product_ids()

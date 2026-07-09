@@ -1,0 +1,100 @@
+"""Stripe Checkout helper for the paid gift-purchase flow.
+
+Uses dynamic `price_data` (not pre-created Stripe Products) because gift
+prices come live from CJdropshipping and change per-SKU/per-session, not
+from a fixed catalog.
+"""
+
+import logging
+import os
+import re
+
+import stripe
+
+STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET")
+
+if STRIPE_SECRET_KEY:
+    stripe.api_key = STRIPE_SECRET_KEY
+else:
+    logging.warning("STRIPE_SECRET_KEY not set — gift checkout will be unavailable.")
+
+# Countries CJdropshipping can reasonably ship gifts to. Adjust as needed.
+SHIPPING_COUNTRIES = ["US", "CA", "GB", "AU", "NZ", "IE"]
+
+
+def has_credentials():
+    return bool(STRIPE_SECRET_KEY)
+
+
+def parse_price_to_cents(price):
+    """CJ prices often arrive as a range string like '6.43 -- 7.35'.
+
+    Charge the higher end of the range so we never sell below CJ's cost.
+    """
+    if price is None:
+        return None
+    numbers = re.findall(r"\d+\.?\d*", str(price))
+    if not numbers:
+        return None
+    highest = max(float(n) for n in numbers)
+    return int(round(highest * 100))
+
+
+def create_checkout_session(*, gift, quantity, session_id, success_url, cancel_url):
+    unit_amount = parse_price_to_cents(gift.get("price"))
+    if not unit_amount or unit_amount <= 0:
+        raise ValueError(f"Could not determine a valid price for gift {gift.get('id')}")
+
+    checkout_session = stripe.checkout.Session.create(
+        mode="payment",
+        payment_method_types=["card"],
+        line_items=[
+            {
+                "price_data": {
+                    "currency": "usd",
+                    "unit_amount": unit_amount,
+                    "product_data": {
+                        "name": gift.get("name") or "Gift",
+                        "images": [gift["image"]] if gift.get("image") else [],
+                    },
+                },
+                "quantity": quantity,
+            }
+        ],
+        shipping_address_collection={"allowed_countries": SHIPPING_COUNTRIES},
+        phone_number_collection={"enabled": True},
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={
+            "session_id": session_id,
+            "sku": gift.get("id"),
+            "quantity": str(quantity),
+        },
+    )
+    return checkout_session
+
+
+def construct_webhook_event(payload, sig_header):
+    if not STRIPE_WEBHOOK_SECRET:
+        raise RuntimeError("STRIPE_WEBHOOK_SECRET not set — cannot verify webhook signatures.")
+    return stripe.Webhook.construct_event(payload, sig_header, STRIPE_WEBHOOK_SECRET)
+
+
+def extract_shipping(checkout_session):
+    """Pull shipping + contact details off a completed Checkout Session."""
+    shipping_details = checkout_session.get("shipping_details") or checkout_session.get("customer_details") or {}
+    address = shipping_details.get("address") or {}
+    customer_details = checkout_session.get("customer_details") or {}
+
+    return {
+        "name": shipping_details.get("name") or customer_details.get("name"),
+        "address1": address.get("line1"),
+        "address2": address.get("line2") or "",
+        "city": address.get("city"),
+        "province": address.get("state"),
+        "zip": address.get("postal_code"),
+        "country_code": address.get("country"),
+        "phone": checkout_session.get("customer_details", {}).get("phone"),
+        "email": customer_details.get("email"),
+    }
