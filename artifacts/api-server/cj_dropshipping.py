@@ -1,12 +1,15 @@
 """Thin client for the CJdropshipping API used to pull gift product data.
 
-Reads product references from gifts_config.json (a simple list of CJ product
-IDs you can edit yourself) and fetches live product name/image/price from
+Reads product references from the CJ_GIFT_PRODUCT_IDS env var (a comma-
+separated list of CJ product IDs you can edit yourself, optionally with a
+"|blurb" suffix per item) and fetches live product name/image/price from
 CJdropshipping so they can be displayed as gift suggestions on the results
 page.
+
+Example env var value:
+  CJ_GIFT_PRODUCT_IDS=abc123,def456|A cozy gift for movie nights,ghi789
 """
 
-import json
 import logging
 import os
 import time
@@ -17,7 +20,6 @@ CJ_EMAIL = os.environ.get("CJ_DROPSHIPPING_EMAIL")
 CJ_API_KEY = os.environ.get("CJ_DROPSHIPPING_API_KEY")
 
 CJ_BASE_URL = "https://developers.cjdropshipping.com/api2.0/v1"
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "gifts_config.json")
 
 # Cache the access token in memory; CJ tokens are valid for ~15 days.
 _token_cache = {"token": None, "expires_at": 0}
@@ -103,13 +105,31 @@ def _fetch_product(pid):
     return data
 
 
+def _parse_product_ids():
+    """Parse CJ_GIFT_PRODUCT_IDS into a list of (pid, blurb) tuples.
+
+    Format: comma-separated entries, each optionally suffixed with "|blurb":
+      CJ_GIFT_PRODUCT_IDS=abc123,def456|A cozy gift for movie nights,ghi789
+    """
+    raw = os.environ.get("CJ_GIFT_PRODUCT_IDS", "")
+    entries = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "|" in item:
+            pid, blurb = item.split("|", 1)
+            entries.append((pid.strip(), blurb.strip() or None))
+        else:
+            entries.append((item, None))
+    return entries
+
+
 def get_gift_products():
     """Load configured product references and fetch live data for each."""
-    if not os.path.isfile(CONFIG_PATH):
+    entries = _parse_product_ids()
+    if not entries:
         return []
-
-    with open(CONFIG_PATH) as f:
-        entries = json.load(f)
 
     if not _has_credentials():
         logging.warning(
@@ -118,13 +138,10 @@ def get_gift_products():
         return []
 
     gifts = []
-    for entry in entries:
-        pid = (entry.get("pid") or "").strip()
-        if not pid or pid == "REPLACE_WITH_CJ_PRODUCT_ID":
-            continue
+    for pid, blurb in entries:
         try:
             raw = _fetch_product(pid)
-            product = _normalize_product(pid, raw, entry.get("blurb"))
+            product = _normalize_product(pid, raw, blurb)
             _product_cache[pid] = {"product": product, "expires_at": time.time() + PRODUCT_CACHE_TTL}
             gifts.append(product)
         except Exception as exc:
