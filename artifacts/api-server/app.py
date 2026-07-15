@@ -189,7 +189,7 @@ def init_db():
 
                 CREATE TABLE IF NOT EXISTS orders (
                     id SERIAL PRIMARY KEY,
-                    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                    session_id TEXT,
                     sku TEXT NOT NULL,
                     product_name TEXT,
                     quantity INTEGER NOT NULL DEFAULT 1,
@@ -555,12 +555,12 @@ def create_checkout():
         return jsonify({"error": "Checkout is not configured yet."}), 503
 
     body = get_json_body()
-    session_id = body.get("sessionId")
+    session_id = body.get("sessionId") or None
     sku = body.get("sku")
     quantity = int(body.get("quantity") or 1)
 
-    if not session_id or not sku:
-        return jsonify({"error": "sessionId and sku are required"}), 400
+    if not sku:
+        return jsonify({"error": "sku is required"}), 400
 
     try:
         raw = _fetch_product(sku)
@@ -574,8 +574,12 @@ def create_checkout():
         return jsonify({"error": "This gift doesn't have a valid price right now."}), 502
 
     origin = _get_frontend_origin()
-    success_url = f"{origin}/session/{session_id}/results?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
-    cancel_url = f"{origin}/session/{session_id}/results?checkout=cancelled"
+    if session_id:
+        success_url = f"{origin}/session/{session_id}/results?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{origin}/session/{session_id}/results?checkout=cancelled"
+    else:
+        success_url = f"{origin}/store?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{origin}/store?checkout=cancelled"
 
     try:
         checkout_session = stripe_checkout.create_checkout_session(

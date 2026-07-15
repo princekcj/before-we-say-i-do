@@ -116,12 +116,19 @@ export default function Home() {
             Begin Your Journey
           </Link>
 
-          {sessionId && (
+          {sessionId ? (
             <Link
               href={`/session/${sessionId}`}
               className="inline-flex h-12 items-center justify-center rounded-full border-2 border-primary/20 bg-white/50 backdrop-blur-sm px-9 text-sm font-medium text-primary shadow-sm hover:bg-white/80 hover:border-primary/40 transition-all duration-300"
             >
               Resume Session
+            </Link>
+          ) : (
+            <Link
+              href="/store"
+              className="inline-flex h-12 items-center justify-center rounded-full border-2 border-primary/20 bg-white/50 backdrop-blur-sm px-9 text-sm font-medium text-primary shadow-sm hover:bg-white/80 hover:border-primary/40 transition-all duration-300"
+            >
+              Browse Gift Shop
             </Link>
           )}
         </div>

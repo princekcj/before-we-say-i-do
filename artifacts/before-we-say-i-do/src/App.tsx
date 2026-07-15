@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Home from "@/pages/home";
 import Setup from "@/pages/setup";
+import Store from "@/pages/store";
 import SessionView from "@/pages/session-view";
 import Analyzing from "@/pages/analyzing";
 import Results from "@/pages/results";
@@ -16,6 +17,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/setup" component={Setup} />
+      <Route path="/store" component={Store} />
       <Route path="/session/:id/analyzing" component={Analyzing} />
       <Route path="/session/:id/results" component={Results} />
       <Route path="/session/:id" component={SessionView} />
