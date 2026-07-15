@@ -103,7 +103,7 @@ export default function Home() {
         </h1>
 
         <p className="text-muted-foreground text-base md:text-lg mb-8 leading-relaxed font-sans max-w-lg text-balance">
-          52 scenario-based questions across 6 topics — designed to spark real
+          16 scenario-based questions across 6 topics — designed to spark real
           conversations, reveal what matters, and build a beautiful foundation
           for a lifetime of love.
         </p>
