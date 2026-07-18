@@ -9,3 +9,11 @@ flask-sqlalchemy
 gunicorn
 psycopg2-binary
 anthropic
+email_validator
+flask
+flask-sqlalchemy
+gunicorn
+psycopg2-binary
+anthropic
+requests
+stripe

@@ -15,6 +15,110 @@ type ShareStep = {
   partner2Name: string;
 };
 
+function buildShareUrl(sessionId: string) {
+  const path = `/session/${sessionId}`;
+
+  if (typeof window === 'undefined') {
+    return path;
+  }
+
+  try {
+    return new URL(path, window.location.href).href;
+  } catch {
+    return `${window.location.origin}${path}`;
+  }
+}
+
+function createClientSessionId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (char) =>
+    (
+      Number(char) ^
+      (Math.random() * 16) >> (Number(char) / 4)
+    ).toString(16),
+  );
+}
+
+function assertPersistedSession(
+  value: unknown,
+  expected: ShareStep,
+): void {
+  if (!value || typeof value !== 'object') {
+    throw new Error('The server did not return session details. Please try again.');
+  }
+
+  const session = value as Partial<ShareStep>;
+
+  if (session.sessionId) {
+    // ShareStep-shaped values are already normalized by this helper's caller.
+    return;
+  }
+
+  const apiSession = value as {
+    id?: unknown;
+    partner1Name?: unknown;
+    partner2Name?: unknown;
+  };
+
+  if (
+    apiSession.id !== expected.sessionId ||
+    apiSession.partner1Name !== expected.partner1Name ||
+    apiSession.partner2Name !== expected.partner2Name
+  ) {
+    throw new Error('The session was not confirmed by the database. Please try again.');
+  }
+}
+
+type CreateSessionDebugError = {
+  message?: string;
+  method?: string;
+  url?: string;
+  status?: number;
+  statusText?: string;
+  headers?: Headers;
+  rawBody?: string;
+  data?: unknown;
+};
+
+function readHeader(headers: Headers | undefined, key: string) {
+  return headers?.get(key) ?? undefined;
+}
+
+function logCreateSessionFailure(error: unknown) {
+  const err = error as CreateSessionDebugError;
+
+  console.error('[create-session] API request failed', {
+    message: err?.message,
+    method: err?.method,
+    url: err?.url,
+    status: err?.status,
+    statusText: err?.statusText,
+    contentType: readHeader(err?.headers, 'content-type'),
+    responseBody: err?.rawBody ?? err?.data,
+  });
+}
+
+async function retry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+
+      if (attempt < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 export default function Setup() {
   const [, setLocation] = useLocation();
   const { saveSession } = useLocalSession();
@@ -26,13 +130,7 @@ export default function Setup() {
   const [shareStep, setShareStep] = useState<ShareStep | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const origin = typeof window !== 'undefined'
-    ? (window.location.origin || window.location.href.replace(/\/$/, ''))
-    : '';
-
-  const shareUrl = shareStep?.sessionId
-    ? `${origin}/session/${shareStep.sessionId}`
-    : '';
+  const shareUrl = shareStep?.sessionId ? buildShareUrl(shareStep.sessionId) : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,18 +139,26 @@ export default function Setup() {
       return;
     }
     try {
-      const session = await createSessionMutation.mutateAsync({
-        data: { partner1Name: partner1.trim(), partner2Name: partner2.trim() }
-      });
-      const sessionId = session?.id;
-      if (!sessionId) {
-        toast({ title: "Something went wrong", description: "Session was created but no ID was returned. Please try again.", variant: "destructive" });
-        return;
-      }
-      saveSession(sessionId);
-      setShareStep({ sessionId, partner1Name: partner1.trim(), partner2Name: partner2.trim() });
-    } catch (err: any) {
-      toast({ title: "Failed to create session", description: err?.message ?? "Please check your connection and try again.", variant: "destructive" });
+      const clientSessionId = createClientSessionId();
+      const trimmedPartner1 = partner1.trim();
+      const trimmedPartner2 = partner2.trim();
+      const expectedSession = {
+        sessionId: clientSessionId,
+        partner1Name: trimmedPartner1,
+        partner2Name: trimmedPartner2,
+      };
+      const session = await retry(() => createSessionMutation.mutateAsync({
+        data: { id: clientSessionId, partner1Name: trimmedPartner1, partner2Name: trimmedPartner2 },
+      }));
+
+      assertPersistedSession(session, expectedSession);
+
+      saveSession(clientSessionId);
+      setShareStep(expectedSession);
+    } catch (err: unknown) {
+      logCreateSessionFailure(err);
+      const message = err instanceof Error ? err.message : "Please check your connection and try again.";
+      toast({ title: "Failed to create session", description: message, variant: "destructive" });
     }
   };
 
@@ -127,7 +233,7 @@ export default function Setup() {
                     className="w-full h-16 text-lg rounded-xl"
                     disabled={createSessionMutation.isPending || !partner1.trim() || !partner2.trim()}
                   >
-                    {createSessionMutation.isPending ? "Preparing..." : "Create Session"}
+                    {createSessionMutation.isPending ? "Saving session..." : "Create Session"}
                   </Button>
                 </form>
               </CardContent>

@@ -4,6 +4,7 @@ import uuid
 import re
 import logging
 import smtplib
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
@@ -14,19 +15,54 @@ from flask import Flask, request, jsonify, send_from_directory, send_file
 from flask_cors import CORS
 import anthropic
 
+from cj_dropshipping import get_gift_products, create_cj_order, _fetch_product, _normalize_product
+import stripe_checkout
+
 logging.basicConfig(level=logging.INFO)
 
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "before-we-say-i-do", "dist", "public")
+STATIC_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "before-we-say-i-do", "dist", "public")
+)
+# Only enable Flask's static-file serving when the built frontend is co-located
+# (single-process mode). In Replit artifact mode the static files are served by
+# a separate handler and STATIC_DIR won't exist inside the API container.
+_static_folder = STATIC_DIR if os.path.isdir(STATIC_DIR) else None
 
-app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="")
+app = Flask(__name__, static_folder=_static_folder, static_url_path="")
 CORS(app)
 
 # In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
 typing_presence: dict = {}
+DB_WRITE_ATTEMPTS = 3
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL environment variable is required but not set.")
+PG_ENV_VARS = ("PGDATABASE", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD")
+
+
+def has_pg_env_config():
+    return all(os.environ.get(name) for name in PG_ENV_VARS)
+
+
+def describe_db_config():
+    if DATABASE_URL:
+        return "DATABASE_URL"
+    if has_pg_env_config():
+        return "PGDATABASE/PGHOST/PGPORT/PGUSER/PGPASSWORD"
+    return None
+
+
+def missing_db_config_message():
+    return (
+        "Database connection is not configured. Set DATABASE_URL or all of "
+        "PGDATABASE, PGHOST, PGPORT, PGUSER, and PGPASSWORD."
+    )
+
+
+if not describe_db_config():
+    logging.warning(
+        "%s Database-backed API routes will return errors until it is configured.",
+        missing_db_config_message(),
+    )
 
 # Support both Replit AI Integrations and a standard ANTHROPIC_API_KEY for non-Replit deployments
 AI_BASE_URL = os.environ.get("AI_INTEGRATIONS_ANTHROPIC_BASE_URL")
@@ -49,10 +85,34 @@ anthropic_client = anthropic.Anthropic(
 
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+    if DATABASE_URL:
+        return psycopg2.connect(
+            DATABASE_URL,
+            cursor_factory=psycopg2.extras.RealDictCursor,
+            connect_timeout=5,
+        )
+
+    if has_pg_env_config():
+        return psycopg2.connect(
+            dbname=os.environ["PGDATABASE"],
+            host=os.environ["PGHOST"],
+            port=os.environ["PGPORT"],
+            user=os.environ["PGUSER"],
+            password=os.environ["PGPASSWORD"],
+            cursor_factory=psycopg2.extras.RealDictCursor,
+            connect_timeout=5,
+        )
+
+    raise RuntimeError(missing_db_config_message())
 
 
 def init_db():
+    db_config = describe_db_config()
+    if not db_config:
+        logging.warning("Skipping database initialization. %s", missing_db_config_message())
+        return False
+
+    logging.info("Initializing database using %s configuration.", db_config)
     conn = get_db()
     try:
         with conn, conn.cursor() as cur:
@@ -91,9 +151,84 @@ def init_db():
                     email TEXT NOT NULL UNIQUE,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+
+                -- Replit deployments often keep the same Postgres database across
+                -- code iterations. CREATE TABLE IF NOT EXISTS does not add columns
+                -- to tables created by older app versions, so apply idempotent
+                -- migrations before any create-session request can hit a missing
+                -- column such as sessions.updated_at.
+                ALTER TABLE sessions
+                    ADD COLUMN IF NOT EXISTS partner1_name TEXT,
+                    ADD COLUMN IF NOT EXISTS partner2_name TEXT,
+                    ADD COLUMN IF NOT EXISTS current_question_index INTEGER NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS completed BOOLEAN NOT NULL DEFAULT FALSE,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE answers
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS question_index INTEGER,
+                    ADD COLUMN IF NOT EXISTS partner TEXT,
+                    ADD COLUMN IF NOT EXISTS answer_text TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE analysis
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS partner1_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS partner2_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS couple_sentiment TEXT,
+                    ADD COLUMN IF NOT EXISTS pop_culture_couple TEXT,
+                    ADD COLUMN IF NOT EXISTS pop_culture_justification TEXT,
+                    ADD COLUMN IF NOT EXISTS connection_suggestions TEXT[],
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                ALTER TABLE waitlist
+                    ADD COLUMN IF NOT EXISTS name TEXT,
+                    ADD COLUMN IF NOT EXISTS email TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                CREATE TABLE IF NOT EXISTS orders (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT,
+                    sku TEXT NOT NULL,
+                    product_name TEXT,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    unit_amount_cents INTEGER,
+                    currency TEXT NOT NULL DEFAULT 'usd',
+                    stripe_checkout_session_id TEXT UNIQUE NOT NULL,
+                    stripe_payment_intent_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    shipping_name TEXT,
+                    shipping_address JSONB,
+                    customer_email TEXT,
+                    cj_order_id TEXT,
+                    cj_error TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                ALTER TABLE orders
+                    ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS sku TEXT,
+                    ADD COLUMN IF NOT EXISTS product_name TEXT,
+                    ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1,
+                    ADD COLUMN IF NOT EXISTS unit_amount_cents INTEGER,
+                    ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'usd',
+                    ADD COLUMN IF NOT EXISTS stripe_checkout_session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT,
+                    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending',
+                    ADD COLUMN IF NOT EXISTS shipping_name TEXT,
+                    ADD COLUMN IF NOT EXISTS shipping_address JSONB,
+                    ADD COLUMN IF NOT EXISTS customer_email TEXT,
+                    ADD COLUMN IF NOT EXISTS cj_order_id TEXT,
+                    ADD COLUMN IF NOT EXISTS cj_error TEXT,
+                    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
             """)
     finally:
         conn.close()
+
+    return True
 
 
 def serialize(row):
@@ -104,6 +239,81 @@ def serialize(row):
         if isinstance(v, datetime):
             d[k] = v.isoformat()
     return d
+
+
+def get_json_body():
+    return request.get_json(silent=True) or {}
+
+
+def normalize_session_id(candidate=None):
+    if candidate:
+        try:
+            return str(uuid.UUID(str(candidate).strip()))
+        except (TypeError, ValueError):
+            logging.warning("Ignoring invalid client session id: %s", candidate)
+
+    return str(uuid.uuid4())
+
+
+def persist_session_row(session_id: str, partner1: str, partner2: str):
+    last_error = None
+
+    for attempt in range(1, DB_WRITE_ATTEMPTS + 1):
+        conn = None
+        try:
+            conn = get_db()
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO sessions (id, partner1_name, partner2_name,
+                        current_question_index, completed, created_at, updated_at)
+                    VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                        partner1_name = EXCLUDED.partner1_name,
+                        partner2_name = EXCLUDED.partner2_name,
+                        updated_at = NOW()
+                    RETURNING *
+                    """,
+                    (session_id, partner1, partner2),
+                )
+                row = cur.fetchone()
+
+            if row:
+                return row
+
+            raise RuntimeError("Session write returned no row")
+        except Exception as exc:
+            last_error = exc
+            logging.exception(
+                "Session persistence attempt %s/%s failed for %s",
+                attempt,
+                DB_WRITE_ATTEMPTS,
+                session_id,
+            )
+
+            if isinstance(exc, psycopg2.Error):
+                try:
+                    init_db()
+                except Exception:
+                    logging.exception("Schema repair failed while retrying session persistence")
+
+            if attempt < DB_WRITE_ATTEMPTS:
+                time.sleep(0.25 * attempt)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    raise RuntimeError(f"Could not persist session {session_id}") from last_error
+
+
+def persist_session_response(session_id: str, partner1: str, partner2: str, status_code: int):
+    try:
+        row = persist_session_row(session_id, partner1, partner2)
+    except Exception:
+        logging.exception("Create-session failed after all database persistence attempts")
+        return jsonify({"error": "Could not persist session to the database. Please try again."}), 503
+
+    return jsonify(format_session(row)), status_code
 
 
 # ── Email helper ──────────────────────────────────────────────────────────────
@@ -144,30 +354,26 @@ def health_check():
 
 @app.post("/api/sessions")
 def create_session():
-    body = request.get_json()
+    body = get_json_body()
     partner1 = body.get("partner1Name", "").strip()
     partner2 = body.get("partner2Name", "").strip()
     if not partner1 or not partner2:
         return jsonify({"error": "partner1Name and partner2Name are required"}), 400
 
-    session_id = str(uuid.uuid4())
-    conn = get_db()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO sessions (id, partner1_name, partner2_name,
-                    current_question_index, completed, created_at, updated_at)
-                VALUES (%s, %s, %s, 0, FALSE, NOW(), NOW())
-                RETURNING *
-                """,
-                (session_id, partner1, partner2),
-            )
-            row = cur.fetchone()
-    finally:
-        conn.close()
+    session_id = normalize_session_id(body.get("id"))
+    return persist_session_response(session_id, partner1, partner2, 201)
 
-    return jsonify(format_session(row)), 201
+
+@app.put("/api/sessions/<session_id>")
+@app.post("/api/sessions/<session_id>")
+def ensure_session(session_id):
+    body = get_json_body()
+    partner1 = body.get("partner1Name", "").strip()
+    partner2 = body.get("partner2Name", "").strip()
+    if not partner1 or not partner2:
+        return jsonify({"error": "partner1Name and partner2Name are required"}), 400
+
+    return persist_session_response(normalize_session_id(session_id), partner1, partner2, 200)
 
 
 @app.get("/api/sessions/<session_id>")
@@ -199,7 +405,7 @@ def get_session(session_id):
 
 @app.patch("/api/sessions/<session_id>")
 def update_session(session_id):
-    body = request.get_json()
+    body = request.get_json(silent=True) or {}
     updates = {}
     if "currentQuestionIndex" in body:
         updates["current_question_index"] = int(body["currentQuestionIndex"])
@@ -232,7 +438,7 @@ def update_session(session_id):
 
 @app.post("/api/sessions/<session_id>/answers")
 def save_answer(session_id):
-    body = request.get_json()
+    body = request.get_json(silent=True) or {}
     question_index = body.get("questionIndex")
     partner = body.get("partner")
     answer_text = body.get("answerText", "").strip()
@@ -283,7 +489,7 @@ def save_answer(session_id):
 
 @app.post("/api/waitlist")
 def join_waitlist():
-    body = request.get_json()
+    body = request.get_json(silent=True) or {}
     name = (body.get("name") or "").strip()
     email = (body.get("email") or "").strip()
 
@@ -293,15 +499,23 @@ def join_waitlist():
     conn = get_db()
     try:
         with conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO waitlist (name, email, created_at)
-                VALUES (%s, %s, NOW())
-                ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-                RETURNING id
-                """,
-                (name, email),
-            )
+            cur.execute("SELECT id FROM waitlist WHERE email = %s", (email,))
+            existing = cur.fetchone()
+
+            if existing:
+                cur.execute(
+                    "UPDATE waitlist SET name = %s WHERE id = %s RETURNING id",
+                    (name, existing["id"]),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO waitlist (name, email, created_at)
+                    VALUES (%s, %s, NOW())
+                    RETURNING id
+                    """,
+                    (name, email),
+                )
     finally:
         conn.close()
 
@@ -313,11 +527,196 @@ def join_waitlist():
     return jsonify({"success": True}), 201
 
 
+# ── Gift Suggestions (CJdropshipping) ───────────────────────────────────────
+
+@app.get("/api/gifts")
+def list_gifts():
+    try:
+        gifts = get_gift_products()
+    except Exception as exc:
+        logging.error(f"Failed to load gift products: {exc}")
+        return jsonify({"gifts": []})
+
+    return jsonify({"gifts": gifts})
+
+
+# ── Gift Checkout (Stripe + CJdropshipping fulfillment) ─────────────────────
+
+def _get_frontend_origin():
+    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    if origin:
+        return origin.rstrip("/").split("/session/")[0]
+    return request.host_url.rstrip("/")
+
+
+@app.post("/api/checkout")
+def create_checkout():
+    if not stripe_checkout.has_credentials():
+        return jsonify({"error": "Checkout is not configured yet."}), 503
+
+    body = get_json_body()
+    session_id = body.get("sessionId") or None
+    sku = body.get("sku")
+    quantity = int(body.get("quantity") or 1)
+
+    if not sku:
+        return jsonify({"error": "sku is required"}), 400
+
+    try:
+        raw = _fetch_product(sku)
+    except Exception as exc:
+        logging.error(f"Checkout aborted, could not fetch product {sku}: {exc}")
+        return jsonify({"error": "Could not load that gift right now. Please try again."}), 502
+
+    gift = _normalize_product(sku, raw)
+    unit_amount = stripe_checkout.parse_price_to_cents(gift.get("price"))
+    if not unit_amount:
+        return jsonify({"error": "This gift doesn't have a valid price right now."}), 502
+
+    origin = _get_frontend_origin()
+    if session_id:
+        success_url = f"{origin}/session/{session_id}/results?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{origin}/session/{session_id}/results?checkout=cancelled"
+    else:
+        success_url = f"{origin}/store?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{origin}/store?checkout=cancelled"
+
+    try:
+        checkout_session = stripe_checkout.create_checkout_session(
+            gift=gift,
+            quantity=quantity,
+            session_id=session_id,
+            success_url=success_url,
+            cancel_url=cancel_url,
+        )
+    except Exception as exc:
+        logging.exception("Failed to create Stripe checkout session")
+        return jsonify({"error": "Could not start checkout. Please try again."}), 502
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO orders (session_id, sku, product_name, quantity, unit_amount_cents,
+                    currency, stripe_checkout_session_id, status, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, 'usd', %s, 'pending', NOW(), NOW())
+                """,
+                (session_id, sku, gift.get("name"), quantity, unit_amount, checkout_session.id),
+            )
+    finally:
+        conn.close()
+
+    return jsonify({"url": checkout_session.url})
+
+
+@app.post("/api/stripe/webhook")
+def stripe_webhook():
+    payload = request.get_data()
+    sig_header = request.headers.get("Stripe-Signature")
+
+    try:
+        event = stripe_checkout.construct_webhook_event(payload, sig_header)
+    except Exception as exc:
+        logging.error(f"Stripe webhook signature verification failed: {exc}")
+        return jsonify({"error": "Invalid signature"}), 400
+
+    if event["type"] == "checkout.session.completed":
+        checkout_session = event["data"]["object"]
+        _fulfill_order(checkout_session)
+
+    return jsonify({"received": True})
+
+
+def _fulfill_order(checkout_session):
+    checkout_session_id = checkout_session.get("id")
+    shipping = stripe_checkout.extract_shipping(checkout_session)
+    payment_intent_id = checkout_session.get("payment_intent")
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE orders SET
+                    status = 'paid',
+                    stripe_payment_intent_id = %s,
+                    shipping_name = %s,
+                    shipping_address = %s,
+                    customer_email = %s,
+                    updated_at = NOW()
+                WHERE stripe_checkout_session_id = %s
+                RETURNING *
+                """,
+                (
+                    payment_intent_id,
+                    shipping.get("name"),
+                    json.dumps(shipping),
+                    shipping.get("email"),
+                    checkout_session_id,
+                ),
+            )
+            order = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not order:
+        logging.error(f"No matching order found for checkout session {checkout_session_id}")
+        return
+
+    order_number = f"BWSID-{order['id']}"
+    try:
+        result = create_cj_order(order_number, order["sku"], order["quantity"], shipping)
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE orders SET status = 'fulfilled', cj_order_id = %s, updated_at = NOW() WHERE id = %s",
+                    (result.get("cjOrderId"), order["id"]),
+                )
+        finally:
+            conn.close()
+    except Exception as exc:
+        logging.exception(f"CJ fulfillment failed for order {order['id']}")
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE orders SET status = 'fulfillment_failed', cj_error = %s, updated_at = NOW() WHERE id = %s",
+                    (str(exc), order["id"]),
+                )
+        finally:
+            conn.close()
+
+
+@app.get("/api/orders")
+def get_order_by_checkout_session():
+    checkout_session_id = request.args.get("checkoutSessionId")
+    if not checkout_session_id:
+        return jsonify({"error": "checkoutSessionId is required"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM orders WHERE stripe_checkout_session_id = %s",
+                (checkout_session_id,),
+            )
+            order = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not order:
+        return jsonify({"error": "Order not found"}), 404
+
+    return jsonify(format_order(order))
+
+
 # ── Presence / Typing ────────────────────────────────────────────────────────
 
 @app.post("/api/sessions/<session_id>/typing")
 def update_typing(session_id):
-    body = request.get_json()
+    body = request.get_json(silent=True) or {}
     partner = body.get("partner")
     if partner not in ("partner1", "partner2"):
         return jsonify({"error": "invalid partner"}), 400
@@ -341,7 +740,7 @@ def get_presence(session_id):
 
 @app.post("/api/sessions/<session_id>/analyze-category")
 def analyze_category(session_id):
-    body = request.get_json()
+    body = request.get_json(silent=True) or {}
     category = body.get("category", "")
     partner1_name = body.get("partner1Name", "Partner 1")
     partner2_name = body.get("partner2Name", "Partner 2")
@@ -510,6 +909,26 @@ def format_session(row):
     }
 
 
+def format_order(row):
+    d = serialize(row)
+    return {
+        "id": d["id"],
+        "sessionId": d["session_id"],
+        "sku": d["sku"],
+        "productName": d["product_name"],
+        "quantity": d["quantity"],
+        "unitAmountCents": d["unit_amount_cents"],
+        "currency": d["currency"],
+        "status": d["status"],
+        "shippingName": d["shipping_name"],
+        "shippingAddress": d["shipping_address"],
+        "customerEmail": d["customer_email"],
+        "cjOrderId": d["cj_order_id"],
+        "createdAt": d["created_at"],
+        "updatedAt": d["updated_at"],
+    }
+
+
 def format_answer(row):
     d = serialize(row)
     return {
@@ -540,15 +959,33 @@ def format_analysis(row):
 @app.route("/", defaults={"path": ""})
 @app.route("/<path:path>")
 def serve_spa(path):
-    if path.startswith("api/"):
+    # Let all /api paths fall through to proper API routes or return 404.
+    # This covers both bare "api" and "api/..." prefixes.
+    if path == "api" or path.startswith("api/"):
         return jsonify({"error": "Not found"}), 404
-    full_path = os.path.join(app.static_folder, path)
-    if path and os.path.exists(full_path):
-        return send_from_directory(app.static_folder, path)
-    return send_from_directory(app.static_folder, "index.html")
+
+    static_dir = app.static_folder
+    if not static_dir or not os.path.isdir(static_dir):
+        # Artifact mode: static files served by Replit's static handler, not Flask.
+        return jsonify({"error": "Not found"}), 404
+
+    # Serve the requested static asset, or fall back to index.html for SPA routing.
+    try:
+        if path:
+            candidate = os.path.join(static_dir, path)
+            if os.path.isfile(candidate):
+                return send_from_directory(static_dir, path)
+        return send_from_directory(static_dir, "index.html")
+    except Exception:
+        logging.exception("Error serving static file: %s", path)
+        return jsonify({"error": "Not found"}), 404
 
 
 if __name__ == "__main__":
-    init_db()
-    port = int(os.environ.get("PORT", 5000))
+    try:
+        init_db()
+    except Exception:
+        logging.exception("Database initialization failed; starting web server anyway.")
+
+    port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=False)

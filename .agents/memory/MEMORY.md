@@ -1,0 +1,1 @@
+- [CJdropshipping gift integration](cj-dropshipping-gifts.md) — how gift product references and credentials are wired for the results page.

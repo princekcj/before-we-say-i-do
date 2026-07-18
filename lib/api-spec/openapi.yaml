@@ -46,6 +46,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/Session"
   /sessions/{id}:
+    put:
+      operationId: ensureSession
+      tags: [sessions]
+      summary: Ensure a couple session is persisted with a known id
+      description: Creates or updates a session using a client-known id so the frontend can retry persistence without losing the creator's session id.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionBody"
+      responses:
+        "200":
+          description: Persisted session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          description: Missing names
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Database persistence failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     get:
       operationId: getSession
       tags: [sessions]
@@ -177,6 +213,9 @@ components:
     CreateSessionBody:
       type: object
       properties:
+        id:
+          type: string
+          description: Optional client-generated session id used to guarantee the creator can persist a session id immediately.
         partner1Name:
           type: string
         partner2Name:

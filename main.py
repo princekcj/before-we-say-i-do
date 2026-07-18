@@ -1,11 +1,18 @@
-import sys
-import os
+"""Gunicorn entrypoint for the full Flask + Vite application."""
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "artifacts", "api-server"))
+import logging
 
 from app import app, init_db
 
-if __name__ == "__main__":
+# Try to prepare persisted-session tables, but do not block the web server from
+# binding its port when the database is temporarily unavailable during deploys.
+try:
     init_db()
-    port = int(os.environ.get("PORT", 5000))
+except Exception:
+    logging.exception("Database initialization failed; starting web server anyway.")
+
+if __name__ == "__main__":
+    import os
+
+    port = int(os.environ.get("PORT", 8000))
     app.run(host="0.0.0.0", port=port, debug=False)

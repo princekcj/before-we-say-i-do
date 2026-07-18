@@ -2,20 +2,97 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import type { IncomingMessage, ServerResponse } from "http";
+import type { Plugin } from "vite";
 
 const isDev = process.env.NODE_ENV !== "production";
 const isReplit = process.env.REPL_ID !== undefined;
 const basePath = process.env.BASE_PATH || "/";
+const apiProxyTarget =
+  process.env.VITE_API_PROXY_TARGET ||
+  process.env.API_PROXY_TARGET ||
+  "http://localhost:8000";
+
+function apiPreviewProxyPlugin(target: string): Plugin {
+  return {
+    name: "bwsid-api-preview-proxy",
+    configurePreviewServer(server) {
+      server.middlewares.use(
+        async (req: IncomingMessage, res: ServerResponse, next) => {
+          if (!req.url?.startsWith("/api")) {
+            next();
+            return;
+          }
+
+          const targetUrl = new URL(req.url, target);
+          const headers = new Headers();
+          for (const [key, value] of Object.entries(req.headers)) {
+            if (key === "host" || key === "connection" || value === undefined) {
+              continue;
+            }
+            if (Array.isArray(value)) {
+              for (const item of value) {
+                headers.append(key, item);
+              }
+            } else {
+              headers.set(key, value);
+            }
+          }
+
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          }
+          const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+
+          try {
+            const upstream = await fetch(targetUrl, {
+              method: req.method,
+              headers,
+              body,
+            });
+
+            res.statusCode = upstream.status;
+            res.statusMessage = upstream.statusText;
+            upstream.headers.forEach((value, key) => {
+              res.setHeader(key, value);
+            });
+            const responseBody = Buffer.from(await upstream.arrayBuffer());
+            res.end(responseBody);
+          } catch (error) {
+            console.error(
+              `Failed to proxy ${req.method} ${req.url} to ${targetUrl}`,
+              error,
+            );
+            res.statusCode = 502;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(
+              JSON.stringify({
+                error: "API server is unavailable. Please try again.",
+              }),
+            );
+          }
+        },
+      );
+    },
+  };
+}
+
+const apiProxy = {
+  "/api": {
+    target: apiProxyTarget,
+    changeOrigin: true,
+  },
+};
 
 export default defineConfig({
   base: basePath,
   plugins: [
     react(),
     tailwindcss(),
+    apiPreviewProxyPlugin(apiProxyTarget),
     ...(isDev
-      ? [
-          (await import("@replit/vite-plugin-runtime-error-modal")).default(),
-        ]
+      ? [(await import("@replit/vite-plugin-runtime-error-modal")).default()]
       : []),
     ...(isDev && isReplit
       ? [
@@ -33,7 +110,12 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
-      "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
+      "@assets": path.resolve(
+        import.meta.dirname,
+        "..",
+        "..",
+        "attached_assets",
+      ),
     },
     dedupe: ["react", "react-dom"],
   },
@@ -43,24 +125,21 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    port: 5000,
-    strictPort: false,
+    port: Number(process.env.FRONTEND_PORT || 5000),
+    strictPort: true,
     host: "0.0.0.0",
     allowedHosts: true,
-    proxy: {
-      "/api": {
-        target: "http://localhost:8000",
-        changeOrigin: true,
-      },
-    },
+    proxy: apiProxy,
     fs: {
       strict: true,
       deny: ["**/.*"],
     },
   },
   preview: {
-    port: 5000,
+    port: Number(process.env.FRONTEND_PORT || 5000),
+    strictPort: true,
     host: "0.0.0.0",
     allowedHosts: true,
+    proxy: apiProxy,
   },
 });

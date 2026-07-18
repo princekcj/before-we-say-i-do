@@ -1,4 +1,8 @@
+entrypoint = "main.py"
 modules = ["nodejs-24", "python-3.11", "postgresql-16"]
+
+[[artifacts]]
+id = "artifacts/before-we-say-i-do"
 
 [[artifacts]]
 id = "artifacts/api-server"
@@ -9,8 +13,8 @@ id = "artifacts/mockup-sandbox"
 [deployment]
 router = "application"
 deploymentTarget = "autoscale"
-run = ["bash", "-c", "cd artifacts/api-server && gunicorn --bind=0.0.0.0:5000 --reuse-port --workers=2 app:app"]
-build = ["bash", "-c", "cd artifacts/before-we-say-i-do && pnpm run build"]
+run = ["bash", "scripts/start-app.sh"]
+build = ["bash", "-c", "pnpm install && cd artifacts/before-we-say-i-do && pnpm run build"]
 
 [deployment.postBuild]
 args = ["pnpm", "store", "prune"]
@@ -21,23 +25,15 @@ runButton = "Project"
 
 [[workflows.workflow]]
 name = "Project"
-mode = "parallel"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "Start Backend"
-
-[[workflows.workflow]]
-name = "Start Backend"
 author = "agent"
 
 [workflows.workflow.metadata]
-outputType = "console"
+outputType = "webview"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cd artifacts/api-server && PORT=8000 python app.py"
+args = "pnpm run start"
+waitForPort = 8000
 
 [agent]
 stack = "FLASK_VANILLA_JS"
@@ -51,3 +47,14 @@ timeoutMs = 20000
 [nix]
 channel = "stable-25_05"
 packages = ["glibcLocales", "openssl", "postgresql"]
+
+
+[[ports]]
+localPort = 5000
+externalPort = 80
+
+[userenv]
+
+[userenv.shared]
+CJ_GIFT_PRODUCT_IDS = "CJLX177810013MN"
+

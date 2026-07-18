@@ -7,10 +7,10 @@ kind = "api"
   [[services]]
   localPort = 8000
   name = "API Server"
-  paths = []
+  paths = ["/api", "/api/*"]
 
   [services.development]
-  run = "python app.py"
+  run = "python -m gunicorn --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} wsgi:app"
 
   [services.production]
 
@@ -18,7 +18,7 @@ kind = "api"
   args = ["pip", "install", "-r", "requirements.txt"]
 
   [services.production.run]
-  args = ["python", "app.py"]
+  args = ["python", "-m", "gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "wsgi:app"]
 
   [services.production.run.env]
   PORT = "8000"
