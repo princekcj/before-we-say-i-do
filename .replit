@@ -48,7 +48,6 @@ timeoutMs = 20000
 channel = "stable-25_05"
 packages = ["glibcLocales", "openssl", "postgresql"]
 
-
 [[ports]]
 localPort = 5000
 externalPort = 80

@@ -6,7 +6,9 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useLocalSession } from '@/hooks/use-local-session';
-import { Loader2, CheckCircle2, Sparkles, Gift, ShoppingBag } from 'lucide-react';
+import { useCart } from '@/hooks/use-cart';
+import { CartDrawer } from '@/components/cart-drawer';
+import { Loader2, CheckCircle2, Sparkles, Gift, ShoppingCart, Plus, Check } from 'lucide-react';
 
 interface GiftProduct {
   id: string;
@@ -22,14 +24,34 @@ interface OrderStatus {
   productName?: string;
 }
 
+function getRoleKey(sessionId: string) {
+  return `bwsid_role_${sessionId}`;
+}
+
 export default function Results() {
   const [match, params] = useRoute('/session/:id/results');
   const [, setLocation] = useLocation();
   const { clearSession } = useLocalSession();
 
-  const { data: session, isLoading } = useGetSession(params?.id || '', {
-    query: { enabled: !!params?.id, queryKey: getGetSessionQueryKey(params?.id || '') }
+  const sessionId = params?.id || '';
+
+  // Determine the current user's partner role for their own basket
+  const [partnerRole, setPartnerRole] = useState<'partner1' | 'partner2' | null>(null);
+  useEffect(() => {
+    if (!sessionId) return;
+    const stored = localStorage.getItem(getRoleKey(sessionId));
+    if (stored === 'partner1' || stored === 'partner2') setPartnerRole(stored);
+  }, [sessionId]);
+
+  const { data: session, isLoading } = useGetSession(sessionId, {
+    query: { enabled: !!sessionId, queryKey: getGetSessionQueryKey(sessionId) }
   });
+
+  const myName = partnerRole === 'partner1' ? session?.partner1Name : session?.partner2Name;
+
+  // Per-partner cart
+  const cart = useCart(sessionId, partnerRole ?? undefined);
+  const [cartOpen, setCartOpen] = useState(false);
 
   const [waitlistName, setWaitlistName] = useState('');
   const [waitlistEmail, setWaitlistEmail] = useState('');
@@ -39,14 +61,19 @@ export default function Results() {
 
   const [gifts, setGifts] = useState<GiftProduct[]>([]);
   const [giftsLoading, setGiftsLoading] = useState(false);
-  const [buyingSku, setBuyingSku] = useState<string | null>(null);
-  const [buyError, setBuyError] = useState('');
 
   const search = useSearch();
   const searchParams = new URLSearchParams(search);
   const checkoutState = searchParams.get('checkout');
   const checkoutSessionId = searchParams.get('checkout_session_id');
   const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
+
+  // After a successful checkout, clear this partner's cart
+  useEffect(() => {
+    if (checkoutState === 'success') {
+      cart.clearCart();
+    }
+  }, [checkoutState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showGiftsSection = waitlistDone || !!checkoutState;
 
@@ -85,27 +112,6 @@ export default function Results() {
     poll();
     return () => { cancelled = true; };
   }, [checkoutState, checkoutSessionId]);
-
-  const handleBuyGift = async (gift: GiftProduct) => {
-    if (!params?.id) return;
-    setBuyError('');
-    setBuyingSku(gift.id);
-    try {
-      const res = await fetch('/api/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: params.id, sku: gift.id, quantity: 1 }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.url) {
-        throw new Error(data.error || 'Could not start checkout. Please try again.');
-      }
-      window.location.href = data.url;
-    } catch (err: any) {
-      setBuyError(err.message || 'Could not start checkout. Please try again.');
-      setBuyingSku(null);
-    }
-  };
 
   if (isLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background text-primary"><Loader2 className="h-8 w-8 animate-spin" /></div>;
@@ -168,6 +174,36 @@ export default function Results() {
     <div className="min-h-screen bg-background py-16 px-4 md:px-8 relative">
       <div className="absolute top-0 inset-x-0 h-96 bg-gradient-to-b from-primary/5 to-transparent pointer-events-none" />
 
+      {/* Cart drawer */}
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        cart={cart}
+        sessionId={sessionId}
+        partnerName={myName}
+      />
+
+      {/* Floating cart button */}
+      {showGiftsSection && (
+        <button
+          onClick={() => setCartOpen(true)}
+          className="fixed top-4 right-4 z-30 flex items-center gap-2 bg-white border border-primary/20 rounded-full shadow-lg px-4 py-2.5 hover:shadow-xl hover:border-primary/40 transition-all duration-200 group"
+          aria-label="Open basket"
+        >
+          <ShoppingCart className="h-5 w-5 text-primary" />
+          {cart.totalItems > 0 && (
+            <span className="bg-primary text-primary-foreground text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5">
+              {cart.totalItems}
+            </span>
+          )}
+          {cart.totalItems > 0 && (
+            <span className="text-sm font-medium text-foreground/70 group-hover:text-foreground transition-colors">
+              {cart.subtotalStr}
+            </span>
+          )}
+        </button>
+      )}
+
       <motion.div
         variants={containerVariants}
         initial="hidden"
@@ -220,7 +256,7 @@ export default function Results() {
           {/* Suggestions */}
           <motion.div variants={itemVariants} className="lg:col-span-2 space-y-6">
             <h3 className="font-serif text-3xl text-foreground mb-8">Paths for Deepening Connection</h3>
-            {analysis.connectionSuggestions.map((s, i) => (
+            {analysis.connectionSuggestions.map((s: string, i: number) => (
               <div key={i} className="flex gap-6 items-start bg-white/60 backdrop-blur p-6 rounded-2xl border border-primary/10 shadow-sm hover:shadow-md transition-shadow">
                 <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0 font-serif text-2xl mt-1">
                   {i + 1}
@@ -234,7 +270,6 @@ export default function Results() {
         {/* Card Game Promo + Waitlist */}
         <motion.div variants={itemVariants}>
           <div className="relative rounded-[2rem] overflow-hidden border border-primary/20 bg-gradient-to-br from-[#2C2C2C] to-[#1a1a1a] shadow-2xl">
-            {/* decorative gold glow */}
             <div className="absolute -top-20 -right-20 w-64 h-64 bg-primary/20 rounded-full blur-[80px] pointer-events-none" />
             <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-primary/10 rounded-full blur-[80px] pointer-events-none" />
 
@@ -301,6 +336,11 @@ export default function Results() {
                 <span className="text-xs font-bold tracking-[0.3em] text-primary uppercase">A Little Something</span>
               </div>
               <h3 className="font-serif text-3xl md:text-4xl text-foreground">Gift Ideas for You Two</h3>
+              {myName && (
+                <p className="text-sm text-muted-foreground mt-2">
+                  Each partner has their own basket — shop independently, checkout separately.
+                </p>
+              )}
             </div>
 
             {checkoutState && (
@@ -331,54 +371,74 @@ export default function Results() {
               </div>
             )}
 
-            {buyError && (
-              <p className="text-center text-red-500 text-sm mb-6">{buyError}</p>
-            )}
-
             {giftsLoading ? (
               <div className="flex justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {gifts.map(gift => (
-                  <Card key={gift.id} className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
-                    <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
-                      {gift.image && (
-                        <div className="aspect-square w-full overflow-hidden bg-muted">
-                          <img
-                            src={gift.image}
-                            alt={gift.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        </div>
-                      )}
-                    </a>
-                    <div className="p-5 flex flex-col flex-1">
-                      <h4 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h4>
-                      {gift.blurb && (
-                        <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
-                      )}
-                      {gift.price && (
-                        <p className="text-primary font-semibold mb-4">${gift.price}</p>
-                      )}
-                      <Button
-                        onClick={() => handleBuyGift(gift)}
-                        disabled={buyingSku === gift.id}
-                        className="mt-auto w-full rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
-                      >
-                        {buyingSku === gift.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <>
-                            <ShoppingBag className="h-4 w-4 mr-2" />
-                            Buy This Gift
-                          </>
+                {gifts.map(gift => {
+                  const inCart = cart.hasItem(gift.id);
+                  const qty = cart.getQuantity(gift.id);
+                  return (
+                    <Card key={gift.id} className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
+                      <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
+                        {gift.image && (
+                          <div className="aspect-square w-full overflow-hidden bg-muted">
+                            <img
+                              src={gift.image}
+                              alt={gift.name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          </div>
                         )}
-                      </Button>
-                    </div>
-                  </Card>
-                ))}
+                      </a>
+                      <div className="p-5 flex flex-col flex-1">
+                        <h4 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h4>
+                        {gift.blurb && (
+                          <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
+                        )}
+                        {gift.price && (
+                          <p className="text-primary font-semibold mb-4">${gift.price}</p>
+                        )}
+
+                        {inCart ? (
+                          <div className="mt-auto flex items-center gap-2">
+                            <div className="flex items-center gap-1 border border-primary/30 rounded-xl overflow-hidden">
+                              <button
+                                onClick={() => cart.updateQuantity(gift.id, qty - 1)}
+                                className="px-3 py-2 hover:bg-primary/10 text-primary font-bold transition-colors"
+                                aria-label="Decrease"
+                              >−</button>
+                              <span className="px-2 text-sm font-semibold text-foreground min-w-[1.5rem] text-center">{qty}</span>
+                              <button
+                                onClick={() => cart.updateQuantity(gift.id, qty + 1)}
+                                className="px-3 py-2 hover:bg-primary/10 text-primary font-bold transition-colors"
+                                aria-label="Increase"
+                              >+</button>
+                            </div>
+                            <Button
+                              onClick={() => setCartOpen(true)}
+                              variant="outline"
+                              className="flex-1 rounded-xl border-primary/30 text-primary hover:bg-primary/5"
+                            >
+                              <Check className="h-4 w-4 mr-1.5" />
+                              In Basket
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            onClick={() => { cart.addItem(gift); setCartOpen(true); }}
+                            className="mt-auto w-full rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                          >
+                            <Plus className="h-4 w-4 mr-2" />
+                            Add to Basket
+                          </Button>
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
             )}
           </motion.div>

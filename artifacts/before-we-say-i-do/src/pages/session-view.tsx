@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { VoiceInput } from '@/components/voice-input';
 import { CategoryFeedbackModal, type CategoryFeedback } from '@/components/category-feedback-modal';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Lock, Unlock, PenLine } from 'lucide-react';
+import { Loader2, Lock, Unlock, PenLine, CheckCircle2 } from 'lucide-react';
 
 const DEEPER_OFFSET = 1000;
 
@@ -436,10 +436,20 @@ export default function SessionView() {
                     </AnimatePresence>
                   </div>
 
-                  {theirSavedAnswer ? (
+                  {/* Show their answer only once BOTH partners have answered — prevents influence */}
+                  {bothAnswered && theirSavedAnswer ? (
                     <p className="flex-1 min-h-[200px] text-lg leading-relaxed text-foreground/75 font-sans whitespace-pre-wrap">
                       {theirSavedAnswer}
                     </p>
+                  ) : theirSavedAnswer && !bothAnswered ? (
+                    // They've answered but you haven't yet — show confirmation, hide text
+                    <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center gap-3">
+                      <CheckCircle2 className="h-8 w-8 text-primary/50" />
+                      <p className="text-sm font-medium text-primary/60">{theirName} has answered</p>
+                      <p className="text-xs text-muted-foreground/50 text-center max-w-[180px]">
+                        Their response will appear once you've answered too
+                      </p>
+                    </div>
                   ) : (
                     <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center gap-3">
                       <div className="flex gap-1">
@@ -537,17 +547,33 @@ export default function SessionView() {
                               )}
                             </AnimatePresence>
                           </div>
-                          {theirSavedDeepAnswer ? (
-                            <p className="flex-1 min-h-[160px] text-lg leading-relaxed text-foreground/75 font-sans whitespace-pre-wrap">
-                              {theirSavedDeepAnswer}
-                            </p>
-                          ) : (
-                            <div className="flex-1 min-h-[160px] flex items-center justify-center">
-                              <p className="text-sm text-muted-foreground/50 text-center">
-                                Waiting for {theirName}'s deeper answer…
-                              </p>
-                            </div>
-                          )}
+                          {/* Hide deep answer until both have answered — same rule as the main answer */}
+                          {(() => {
+                            const bothDeepAnswered = mySavedDeepAnswer.trim() !== '' && theirSavedDeepAnswer.trim() !== '';
+                            if (bothDeepAnswered && theirSavedDeepAnswer) {
+                              return (
+                                <p className="flex-1 min-h-[160px] text-lg leading-relaxed text-foreground/75 font-sans whitespace-pre-wrap">
+                                  {theirSavedDeepAnswer}
+                                </p>
+                              );
+                            }
+                            if (theirSavedDeepAnswer && !bothDeepAnswered) {
+                              return (
+                                <div className="flex-1 min-h-[160px] flex flex-col items-center justify-center gap-3">
+                                  <CheckCircle2 className="h-7 w-7 text-primary/50" />
+                                  <p className="text-sm font-medium text-primary/60">{theirName} has answered</p>
+                                  <p className="text-xs text-muted-foreground/50 text-center max-w-[180px]">Reveals when you've both responded</p>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="flex-1 min-h-[160px] flex items-center justify-center">
+                                <p className="text-sm text-muted-foreground/50 text-center">
+                                  Waiting for {theirName}'s deeper answer…
+                                </p>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </motion.div>

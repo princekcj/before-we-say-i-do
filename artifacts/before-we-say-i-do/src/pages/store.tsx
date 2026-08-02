@@ -3,7 +3,9 @@ import { Link, useSearch } from 'wouter';
 import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Loader2, ShoppingBag, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { useCart } from '@/hooks/use-cart';
+import { CartDrawer } from '@/components/cart-drawer';
+import { Loader2, CheckCircle2, ArrowLeft, ShoppingCart, Plus, Check } from 'lucide-react';
 
 interface GiftProduct {
   id: string;
@@ -22,14 +24,22 @@ interface OrderStatus {
 export default function Store() {
   const [gifts, setGifts] = useState<GiftProduct[]>([]);
   const [giftsLoading, setGiftsLoading] = useState(true);
-  const [buyingSku, setBuyingSku] = useState<string | null>(null);
-  const [buyError, setBuyError] = useState('');
+
+  const cart = useCart(); // standalone cart — no session/partner binding
+  const [cartOpen, setCartOpen] = useState(false);
 
   const search = useSearch();
   const searchParams = new URLSearchParams(search);
   const checkoutState = searchParams.get('checkout');
   const checkoutSessionId = searchParams.get('checkout_session_id');
   const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
+
+  // After a successful checkout, clear the standalone cart
+  useEffect(() => {
+    if (checkoutState === 'success') {
+      cart.clearCart();
+    }
+  }, [checkoutState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetch('/api/gifts')
@@ -56,32 +66,36 @@ export default function Store() {
     return () => clearInterval(poll);
   }, [checkoutState, checkoutSessionId]);
 
-  async function handleBuy(gift: GiftProduct) {
-    setBuyingSku(gift.id);
-    setBuyError('');
-    try {
-      const res = await fetch('/api/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sku: gift.id, quantity: 1 }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.url) {
-        setBuyError(data.error || 'Could not start checkout. Please try again.');
-        return;
-      }
-      window.location.href = data.url;
-    } catch {
-      setBuyError('Something went wrong. Please try again.');
-    } finally {
-      setBuyingSku(null);
-    }
-  }
-
   return (
     <div className="min-h-screen bg-background px-4 py-10">
-      <div className="max-w-5xl mx-auto">
 
+      {/* Cart drawer */}
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        cart={cart}
+      />
+
+      {/* Floating cart button */}
+      <button
+        onClick={() => setCartOpen(true)}
+        className="fixed top-4 right-4 z-30 flex items-center gap-2 bg-white border border-primary/20 rounded-full shadow-lg px-4 py-2.5 hover:shadow-xl hover:border-primary/40 transition-all duration-200 group"
+        aria-label="Open basket"
+      >
+        <ShoppingCart className="h-5 w-5 text-primary" />
+        {cart.totalItems > 0 && (
+          <span className="bg-primary text-primary-foreground text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5">
+            {cart.totalItems}
+          </span>
+        )}
+        {cart.totalItems > 0 && (
+          <span className="text-sm font-medium text-foreground/70 group-hover:text-foreground transition-colors">
+            {cart.subtotalStr}
+          </span>
+        )}
+      </button>
+
+      <div className="max-w-5xl mx-auto">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -131,10 +145,6 @@ export default function Store() {
             </div>
           )}
 
-          {buyError && (
-            <p className="text-center text-red-500 text-sm mb-6">{buyError}</p>
-          )}
-
           {giftsLoading ? (
             <div className="flex justify-center py-20">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -143,44 +153,68 @@ export default function Store() {
             <p className="text-center text-muted-foreground py-20">No gifts available right now. Check back soon.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {gifts.map(gift => (
-                <Card key={gift.id} className="overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
-                  <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
-                    {gift.image && (
-                      <div className="aspect-square w-full overflow-hidden bg-muted">
-                        <img
-                          src={gift.image}
-                          alt={gift.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                    )}
-                  </a>
-                  <div className="p-5 flex flex-col flex-1">
-                    <h3 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h3>
-                    {gift.blurb && (
-                      <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
-                    )}
-                    {gift.price && (
-                      <p className="text-primary font-semibold mb-4">${gift.price}</p>
-                    )}
-                    <Button
-                      onClick={() => handleBuy(gift)}
-                      disabled={buyingSku === gift.id}
-                      className="mt-auto w-full rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
-                    >
-                      {buyingSku === gift.id ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <>
-                          <ShoppingBag className="h-4 w-4 mr-2" />
-                          Buy This Gift
-                        </>
+              {gifts.map(gift => {
+                const inCart = cart.hasItem(gift.id);
+                const qty = cart.getQuantity(gift.id);
+                return (
+                  <Card key={gift.id} className="overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
+                    <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
+                      {gift.image && (
+                        <div className="aspect-square w-full overflow-hidden bg-muted">
+                          <img
+                            src={gift.image}
+                            alt={gift.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        </div>
                       )}
-                    </Button>
-                  </div>
-                </Card>
-              ))}
+                    </a>
+                    <div className="p-5 flex flex-col flex-1">
+                      <h3 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h3>
+                      {gift.blurb && (
+                        <p className="text-sm text-muted-foreground mb-2 line-clamp-2">{gift.blurb}</p>
+                      )}
+                      {gift.price && (
+                        <p className="text-primary font-semibold mb-4">${gift.price}</p>
+                      )}
+
+                      {inCart ? (
+                        <div className="mt-auto flex items-center gap-2">
+                          <div className="flex items-center gap-1 border border-primary/30 rounded-xl overflow-hidden">
+                            <button
+                              onClick={() => cart.updateQuantity(gift.id, qty - 1)}
+                              className="px-3 py-2 hover:bg-primary/10 text-primary font-bold transition-colors"
+                              aria-label="Decrease"
+                            >−</button>
+                            <span className="px-2 text-sm font-semibold text-foreground min-w-[1.5rem] text-center">{qty}</span>
+                            <button
+                              onClick={() => cart.updateQuantity(gift.id, qty + 1)}
+                              className="px-3 py-2 hover:bg-primary/10 text-primary font-bold transition-colors"
+                              aria-label="Increase"
+                            >+</button>
+                          </div>
+                          <Button
+                            onClick={() => setCartOpen(true)}
+                            variant="outline"
+                            className="flex-1 rounded-xl border-primary/30 text-primary hover:bg-primary/5"
+                          >
+                            <Check className="h-4 w-4 mr-1.5" />
+                            In Basket
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          onClick={() => { cart.addItem(gift); setCartOpen(true); }}
+                          className="mt-auto w-full rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                        >
+                          <Plus className="h-4 w-4 mr-2" />
+                          Add to Basket
+                        </Button>
+                      )}
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           )}
 

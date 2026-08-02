@@ -190,6 +190,7 @@ def init_db():
                 CREATE TABLE IF NOT EXISTS orders (
                     id SERIAL PRIMARY KEY,
                     session_id TEXT,
+                    partner TEXT,
                     sku TEXT NOT NULL,
                     product_name TEXT,
                     quantity INTEGER NOT NULL DEFAULT 1,
@@ -209,6 +210,7 @@ def init_db():
 
                 ALTER TABLE orders
                     ADD COLUMN IF NOT EXISTS session_id TEXT,
+                    ADD COLUMN IF NOT EXISTS partner TEXT,
                     ADD COLUMN IF NOT EXISTS sku TEXT,
                     ADD COLUMN IF NOT EXISTS product_name TEXT,
                     ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1,
@@ -710,6 +712,114 @@ def get_order_by_checkout_session():
         return jsonify({"error": "Order not found"}), 404
 
     return jsonify(format_order(order))
+
+
+# ── Cart Checkout (multi-item basket) ────────────────────────────────────────
+
+@app.post("/api/cart/checkout")
+def cart_checkout():
+    """Create a Stripe Checkout session for a multi-item cart.
+
+    Accepts:
+      { sessionId?: str, partner?: str, items: [{ sku: str, quantity: int }] }
+
+    Creates one order row per item, all linked to the same Stripe checkout session.
+    On success, returns { url: <stripe_checkout_url> }.
+    On return from Stripe, the webhook fulfills each item via CJdropshipping.
+    """
+    if not stripe_checkout.has_credentials():
+        return jsonify({"error": "Checkout is not configured yet."}), 503
+
+    body = get_json_body()
+    session_id = body.get("sessionId") or None
+    partner = body.get("partner") or None
+    items = body.get("items") or []
+
+    if not items or not isinstance(items, list):
+        return jsonify({"error": "items array is required"}), 400
+
+    # Fetch and normalise every product up-front — fail fast before creating anything in Stripe
+    resolved = []
+    for item in items:
+        sku = item.get("sku")
+        quantity = max(1, int(item.get("quantity") or 1))
+        if not sku:
+            return jsonify({"error": "Each item must have a sku"}), 400
+        try:
+            raw = _fetch_product(sku)
+        except Exception as exc:
+            logging.error(f"Cart checkout aborted, could not fetch product {sku}: {exc}")
+            return jsonify({"error": f"Could not load product {sku}. Please try again."}), 502
+        gift = _normalize_product(sku, raw)
+        unit_amount = stripe_checkout.parse_price_to_cents(gift.get("price"))
+        if not unit_amount:
+            return jsonify({"error": f"No valid price for product {sku}."}), 502
+        resolved.append({"sku": sku, "quantity": quantity, "gift": gift, "unit_amount": unit_amount})
+
+    origin = _get_frontend_origin()
+    if session_id:
+        success_url = f"{origin}/session/{session_id}/results?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url  = f"{origin}/session/{session_id}/results?checkout=cancelled"
+    else:
+        success_url = f"{origin}/store?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url  = f"{origin}/store?checkout=cancelled"
+
+    # Build the Stripe line items list
+    import stripe as _stripe
+    line_items = []
+    for r in resolved:
+        line_items.append({
+            "price_data": {
+                "currency": "usd",
+                "unit_amount": r["unit_amount"],
+                "product_data": {
+                    "name": r["gift"].get("name") or "Gift",
+                    "images": [r["gift"]["image"]] if r["gift"].get("image") else [],
+                },
+            },
+            "quantity": r["quantity"],
+        })
+
+    try:
+        checkout_session = _stripe.checkout.Session.create(
+            mode="payment",
+            payment_method_types=["card"],
+            line_items=line_items,
+            shipping_address_collection={"allowed_countries": stripe_checkout.SHIPPING_COUNTRIES},
+            phone_number_collection={"enabled": True},
+            success_url=success_url,
+            cancel_url=cancel_url,
+            metadata={
+                "session_id": session_id or "",
+                "partner": partner or "",
+                "item_count": str(len(resolved)),
+            },
+        )
+    except Exception as exc:
+        logging.exception("Failed to create Stripe cart checkout session")
+        return jsonify({"error": "Could not start checkout. Please try again."}), 502
+
+    # Persist one order row per item — all share the same stripe_checkout_session_id
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            for r in resolved:
+                cur.execute(
+                    """
+                    INSERT INTO orders
+                        (session_id, partner, sku, product_name, quantity, unit_amount_cents,
+                         currency, stripe_checkout_session_id, status, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'usd', %s, 'pending', NOW(), NOW())
+                    """,
+                    (
+                        session_id, partner, r["sku"], r["gift"].get("name"),
+                        r["quantity"], r["unit_amount"], checkout_session.id,
+                    ),
+                )
+    finally:
+        conn.close()
+
+    return jsonify({"url": checkout_session.url})
 
 
 # ── Presence / Typing ────────────────────────────────────────────────────────
