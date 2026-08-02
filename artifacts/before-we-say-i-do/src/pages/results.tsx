@@ -382,7 +382,7 @@ export default function Results() {
                   const qty = cart.getQuantity(gift.id);
                   return (
                     <Card key={gift.id} className="h-full overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
-                      <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
+                      <a href={`/store/products/${gift.id}`} className="block group">
                         {gift.image && (
                           <div className="aspect-square w-full overflow-hidden bg-muted">
                             <img

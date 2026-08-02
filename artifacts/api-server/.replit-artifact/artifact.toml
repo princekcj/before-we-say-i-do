@@ -1,28 +1,27 @@
 kind = "api"
-  previewPath = "/api"
-  title = "API Server"
-  version = "1.0.0"
-  id = "3B4_FFSkEVBkAeYMFRJ2e"
+previewPath = "/api"
+title = "API Server"
+version = "1.0.0"
+id = "3B4_FFSkEVBkAeYMFRJ2e"
 
-  [[services]]
-  localPort = 8000
-  name = "API Server"
-  paths = ["/api", "/api/*"]
+[[services]]
+localPort = 8000
+name = "API Server"
+paths = ["/api", "/api/*", "/store/products", "/store/products/*"]
 
-  [services.development]
-  run = "python -m gunicorn --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} wsgi:app"
+[services.development]
+run = "python -m gunicorn --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} wsgi:app"
 
-  [services.production]
+[services.production]
 
-  [services.production.build]
-  args = ["pip", "install", "-r", "requirements.txt"]
+[services.production.build]
+args = ["pip", "install", "-r", "requirements.txt"]
 
-  [services.production.run]
-  args = ["python", "-m", "gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "wsgi:app"]
+[services.production.run]
+args = ["python", "-m", "gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "wsgi:app"]
 
-  [services.production.run.env]
-  PORT = "8000"
+[services.production.run.env]
+PORT = "8000"
 
-  [services.production.health.startup]
-  path = "/api/healthz"
-  
+[services.production.health.startup]
+path = "/api/healthz"

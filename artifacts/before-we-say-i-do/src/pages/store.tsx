@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useSearch } from 'wouter';
+import { Link, useSearch, useLocation } from 'wouter';
 import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -158,7 +158,7 @@ export default function Store() {
                 const qty = cart.getQuantity(gift.id);
                 return (
                   <Card key={gift.id} className="overflow-hidden bg-white/90 border border-primary/10 shadow-sm hover:shadow-lg transition-shadow flex flex-col">
-                    <a href={gift.url} target="_blank" rel="noopener noreferrer" className="block group">
+                    <Link href={`/store/products/${gift.id}`} className="block group">
                       {gift.image && (
                         <div className="aspect-square w-full overflow-hidden bg-muted">
                           <img
@@ -168,7 +168,7 @@ export default function Store() {
                           />
                         </div>
                       )}
-                    </a>
+                    </Link>
                     <div className="p-5 flex flex-col flex-1">
                       <h3 className="font-serif text-lg text-foreground mb-1 line-clamp-2">{gift.name}</h3>
                       {gift.blurb && (

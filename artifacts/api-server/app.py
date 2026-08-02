@@ -352,6 +352,185 @@ def health_check():
     return jsonify({"status": "ok"})
 
 
+# ── Individual product API ────────────────────────────────────────────────────
+
+@app.get("/api/products/<sku>")
+def get_product(sku):
+    """Return normalised product data for a single SKU."""
+    try:
+        raw = _fetch_product(sku)
+    except Exception as exc:
+        logging.error(f"Product fetch failed for {sku}: {exc}")
+        return jsonify({"error": "Product not found"}), 404
+
+    gift = _normalize_product(sku, raw)
+    return jsonify(gift)
+
+
+# ── Product page SSR (OG / JSON-LD meta injection) ───────────────────────────
+
+_BOT_AGENTS = (
+    "facebookexternalhit", "twitterbot", "linkedinbot", "slackbot",
+    "discordbot", "telegrambot", "whatsapp", "googlebot", "bingbot",
+    "applebot", "rogerbot", "embedly", "quora link preview", "showyoubot",
+    "outbrain", "pinterest", "vkshare", "w3c_validator", "redditbot",
+)
+
+def _is_bot(user_agent: str) -> bool:
+    ua = (user_agent or "").lower()
+    return any(bot in ua for bot in _BOT_AGENTS)
+
+
+def _build_product_html(sku: str, gift: dict | None, is_bot: bool) -> str:
+    """Return a complete HTML page for a product.
+
+    For bots: pure static HTML + meta tags, no JS bundle needed.
+    For browsers: the built SPA index.html with OG meta injected (if built),
+                  otherwise a minimal redirect page.
+    """
+    canonical = f"/store/products/{sku}"
+
+    if gift:
+        name      = gift.get("name", "Gift")
+        desc      = gift.get("blurb") or f"{name} — a thoughtful gift for the journey ahead."
+        image     = gift.get("image", "")
+        price_raw = gift.get("price")
+        try:
+            price_num = float(str(price_raw).replace(",", "").replace("$", ""))
+            price_fmt = f"${price_num:.2f}"
+        except (TypeError, ValueError):
+            price_num = None
+            price_fmt = ""
+    else:
+        name = "Gift Shop — Before We Say I Do"
+        desc = "Thoughtful gifts for the journey ahead."
+        image = ""
+        price_num = None
+        price_fmt = ""
+
+    def esc(s):
+        return str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+    offers_ld = ""
+    if price_num:
+        offers_ld = f"""
+        "offers": {{
+          "@type": "Offer",
+          "priceCurrency": "USD",
+          "price": "{price_num:.2f}",
+          "availability": "https://schema.org/InStock",
+          "seller": {{ "@type": "Organization", "name": "Before We Say I Do" }}
+        }},"""
+
+    json_ld = f"""{{
+      "@context": "https://schema.org",
+      "@type": "Product",
+      "name": "{esc(name)}",
+      "image": ["{esc(image)}"],
+      "description": "{esc(desc)}",
+      "url": "https://beforewesayido.app{canonical}",{offers_ld}
+      "brand": {{ "@type": "Brand", "name": "Before We Say I Do" }}
+    }}"""
+
+    meta_block = f"""
+    <!-- Primary Meta -->
+    <title>{esc(name)} — Before We Say I Do</title>
+    <meta name="description" content="{esc(desc)}" />
+    <link rel="canonical" href="{canonical}" />
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="product" />
+    <meta property="og:title" content="{esc(name)}" />
+    <meta property="og:description" content="{esc(desc)}" />
+    <meta property="og:image" content="{esc(image)}" />
+    <meta property="og:url" content="{canonical}" />
+    <meta property="og:site_name" content="Before We Say I Do" />
+    {f'<meta property="product:price:amount" content="{price_num:.2f}" />' if price_num else ""}
+    {f'<meta property="product:price:currency" content="USD" />' if price_num else ""}
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{esc(name)}" />
+    <meta name="twitter:description" content="{esc(desc)}" />
+    <meta name="twitter:image" content="{esc(image)}" />
+
+    <!-- JSON-LD structured data -->
+    <script type="application/ld+json">{json_ld}</script>
+"""
+
+    # ── Option 1: inject into the built SPA index.html (best) ──────────────
+    static_dir = app.static_folder
+    if static_dir and os.path.isdir(static_dir):
+        index_path = os.path.join(static_dir, "index.html")
+        if os.path.isfile(index_path):
+            with open(index_path, "r", encoding="utf-8") as fh:
+                html = fh.read()
+            # Replace the generic <title> with our product title so meta is set
+            # before React boots, then inject all other tags right before </head>.
+            import re as _re
+            html = _re.sub(r"<title>[^<]*</title>", "", html, count=1)
+            html = html.replace("</head>", meta_block + "\n  </head>", 1)
+            return html
+
+    # ── Option 2: standalone SSR page (development / crawler-only fallback) ─
+    product_body = ""
+    if gift and not is_bot:
+        # Redirect browsers to the SPA if no built bundle is present
+        product_body = f"""
+        <p style="font-family:sans-serif;color:#666;margin-top:2rem;">
+          Loading&hellip;
+          <script>window.location.href='{canonical}';</script>
+        </p>"""
+    elif gift:
+        # Pure static content for bots
+        product_body = f"""
+        <div style="max-width:700px;margin:2rem auto;font-family:Georgia,serif;padding:1rem;">
+          {"<img src='" + esc(image) + "' alt='" + esc(name) + "' style='max-width:100%;border-radius:12px;'/>" if image else ""}
+          <h1 style="margin-top:1.5rem;">{esc(name)}</h1>
+          {"<p style='font-size:1.4rem;color:#b5973c;font-weight:bold;'>" + esc(price_fmt) + "</p>" if price_fmt else ""}
+          {"<p style='color:#555;line-height:1.6;'>" + esc(desc) + "</p>" if desc else ""}
+          <a href="{canonical}" style="display:inline-block;margin-top:1rem;padding:.75rem 1.5rem;
+             background:#b5973c;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold;">
+            View Product
+          </a>
+        </div>"""
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {meta_block}
+</head>
+<body>
+  {product_body}
+</body>
+</html>"""
+
+
+@app.get("/store/products/<sku>")
+def product_page_ssr(sku):
+    """SSR entry-point for product pages.
+
+    - Crawlers/bots receive a fully static HTML page with OG + JSON-LD tags.
+    - Browsers receive the built SPA index.html with the same meta tags injected,
+      so React boots and takes over for the interactive experience.
+    - In development (no built bundle) browsers get a lightweight redirect page.
+    """
+    ua = request.headers.get("User-Agent", "")
+    bot = _is_bot(ua)
+
+    try:
+        raw = _fetch_product(sku)
+        gift = _normalize_product(sku, raw)
+    except Exception as exc:
+        logging.warning(f"Product SSR fetch failed for {sku}: {exc}")
+        gift = None
+
+    html = _build_product_html(sku, gift, is_bot=bot)
+    return html, 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
 # ── Sessions ──────────────────────────────────────────────────────────────────
 
 @app.post("/api/sessions")
