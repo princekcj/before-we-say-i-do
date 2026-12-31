@@ -5,6 +5,7 @@ prices come live from CJdropshipping and change per-SKU/per-session, not
 from a fixed catalog.
 """
 
+import json
 import logging
 import os
 import re
@@ -80,12 +81,20 @@ def create_checkout_session(*, gift, quantity, session_id, success_url, cancel_u
 def construct_webhook_event(payload, sig_header):
     if not STRIPE_WEBHOOK_SECRET:
         raise RuntimeError("STRIPE_WEBHOOK_SECRET not set — cannot verify webhook signatures.")
-    return stripe.Webhook.construct_event(payload, sig_header, STRIPE_WEBHOOK_SECRET)
+    stripe.Webhook.construct_event(payload, sig_header, STRIPE_WEBHOOK_SECRET)
+    # Return plain dicts: newer stripe-python objects don't support .get().
+    return json.loads(payload)
 
 
 def extract_shipping(checkout_session):
     """Pull shipping + contact details off a completed Checkout Session."""
-    shipping_details = checkout_session.get("shipping_details") or checkout_session.get("customer_details") or {}
+    # API versions from 2025-03-31 nest this under collected_information.
+    shipping_details = (
+        (checkout_session.get("collected_information") or {}).get("shipping_details")
+        or checkout_session.get("shipping_details")
+        or checkout_session.get("customer_details")
+        or {}
+    )
     address = shipping_details.get("address") or {}
     customer_details = checkout_session.get("customer_details") or {}
 

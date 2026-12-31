@@ -7,6 +7,24 @@ A React + Vite frontend with a Python Flask backend. By default the app starts t
 
 The Vite server proxies `/api/*` to Flask, so the browser still talks to one frontend origin. A backward-compatible single-process mode is also available when you want Flask to serve the built frontend and API from the same port.
 
+## Deploy to Vercel
+
+`vercel.json` builds the React app as static files and runs the Flask API as one Python function (`api/index.py`).
+
+1. Import the repository in Vercel and leave the Root Directory as the repository root. The build settings come from `vercel.json`.
+2. Add a Postgres database and set its **pooled** connection string as `DATABASE_URL`. Tables are created automatically.
+3. Add the environment variables below, then deploy. Redeploy after changing any of them.
+
+| Variable | Needed for |
+| --- | --- |
+| `DATABASE_URL` | Sessions, answers, waitlist, orders |
+| `ANTHROPIC_API_KEY` | AI reflections |
+| `CJ_DROPSHIPPING_EMAIL`, `CJ_DROPSHIPPING_API_KEY`, `CJ_GIFT_PRODUCT_IDS` | Gift shop products |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Gift checkout |
+| `SMTP_USER`, `SMTP_PASSWORD` | Waitlist notification email |
+
+For checkout, add a Stripe webhook for `checkout.session.completed` pointing at `https://YOUR-DOMAIN/api/stripe/webhook`, and use its signing secret as `STRIPE_WEBHOOK_SECRET`.
+
 ## Runtime requirements
 
 Install these on your server or choose a cloud image that already includes them:
