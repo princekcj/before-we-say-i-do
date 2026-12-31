@@ -44,7 +44,25 @@ def parse_price_to_cents(price):
     return int(round(highest * 100))
 
 
-def create_checkout_session(*, gift, quantity, session_id, success_url, cancel_url):
+def delivery_params(country_code, delivery_cents):
+    """Delivery is quoted for one country, so only that country can be entered."""
+    return {
+        "shipping_address_collection": {"allowed_countries": [country_code]},
+        "shipping_options": [
+            {
+                "shipping_rate_data": {
+                    "type": "fixed_amount",
+                    "display_name": "Delivery",
+                    "fixed_amount": {"amount": delivery_cents, "currency": "usd"},
+                }
+            }
+        ],
+    }
+
+
+def create_checkout_session(
+    *, gift, quantity, session_id, success_url, cancel_url, country_code, delivery_cents
+):
     unit_amount = parse_price_to_cents(gift.get("price"))
     if not unit_amount or unit_amount <= 0:
         raise ValueError(f"Could not determine a valid price for gift {gift.get('id')}")
@@ -65,7 +83,7 @@ def create_checkout_session(*, gift, quantity, session_id, success_url, cancel_u
                 "quantity": quantity,
             }
         ],
-        shipping_address_collection={"allowed_countries": SHIPPING_COUNTRIES},
+        **delivery_params(country_code, delivery_cents),
         phone_number_collection={"enabled": True},
         success_url=success_url,
         cancel_url=cancel_url,

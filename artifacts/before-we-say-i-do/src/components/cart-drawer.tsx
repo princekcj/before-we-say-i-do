@@ -14,9 +14,21 @@ interface CartDrawerProps {
   onCheckoutStart?: () => void;
 }
 
+// Must match SHIPPING_COUNTRIES in the API.
+const COUNTRIES = [
+  ['US', 'United States'],
+  ['GB', 'United Kingdom'],
+  ['CA', 'Canada'],
+  ['AU', 'Australia'],
+  ['NZ', 'New Zealand'],
+  ['IE', 'Ireland'],
+] as const;
+
 export function CartDrawer({ open, onClose, cart, sessionId, partnerName, onCheckoutStart }: CartDrawerProps) {
   const [checkingOut, setCheckingOut] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  // Delivery is priced per country, so it is chosen before payment.
+  const [country, setCountry] = useState('US');
 
   const handleCheckout = async () => {
     if (cart.items.length === 0) return;
@@ -28,6 +40,7 @@ export function CartDrawer({ open, onClose, cart, sessionId, partnerName, onChec
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: sessionId || null,
+          country,
           items: cart.items.map(i => ({ sku: i.id, quantity: i.quantity })),
         }),
       });
@@ -156,7 +169,19 @@ export function CartDrawer({ open, onClose, cart, sessionId, partnerName, onChec
                   <span className="text-sm text-muted-foreground font-medium">Subtotal</span>
                   <span className="text-lg font-bold text-foreground">{cart.subtotalStr}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">Shipping calculated at checkout</p>
+                <label className="flex items-center justify-between text-sm text-muted-foreground font-medium">
+                  Deliver to
+                  <select
+                    value={country}
+                    onChange={e => setCountry(e.target.value)}
+                    className="rounded-lg border border-primary/20 bg-white px-2 py-1 text-foreground"
+                  >
+                    {COUNTRIES.map(([code, label]) => (
+                      <option key={code} value={code}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">Delivery is added at checkout</p>
                 {checkoutError && (
                   <p className="text-sm text-red-500">{checkoutError}</p>
                 )}

@@ -26,6 +26,8 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": { "service": "api" } },
     { "source": "/store/products/(.*)", "destination": { "service": "api" } },
+    { "source": "/robots.txt", "destination": { "service": "api" } },
+    { "source": "/sitemap.xml", "destination": { "service": "api" } },
     { "source": "/(.*)", "destination": { "service": "web" } }
   ]
 }

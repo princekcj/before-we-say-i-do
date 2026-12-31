@@ -2,16 +2,53 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
-    <title>Before We Say I Do</title>
-    <meta name="description" content="A premium premarital conversation guide for couples. Answer 52 curated questions together across 6 life topics, then receive a personalized AI reflection on your unique connection." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--seo:start-->
+    <title>Before We Say I Do | Premarital Questions for Couples</title>
+    <meta name="description" content="16 scenario-based questions across 6 topics for couples to answer together before marriage, followed by a personalised AI reflection." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Before We Say I Do" />
+    <meta property="og:title" content="Before We Say I Do | Premarital Questions for Couples" />
+    <meta property="og:description" content="16 scenario-based questions across 6 topics for couples to answer together before marriage, followed by a personalised AI reflection." />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/opengraph.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@graph":[
+        {"@type":"Organization","name":"Before We Say I Do","url":"%SITE_URL%/","logo":"%SITE_URL%/favicon.svg"},
+        {"@type":"WebSite","name":"Before We Say I Do","url":"%SITE_URL%/"}
+      ]}
+    </script>
+    <!--seo:end-->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Readable without JavaScript (most AI crawlers). React replaces it. -->
+    <div id="root"><!--root:start-->
+      <main style="max-width:640px;margin:4rem auto;padding:1rem;text-align:center;font-family:Georgia,serif">
+        <p>A Premarital Journey</p>
+        <h1>Before We Say I Do</h1>
+        <p>16 scenario-based questions across 6 topics — designed to spark real conversations, reveal what matters, and build a beautiful foundation for a lifetime of love.</p>
+        <p>Topics: communication, finances, family, faith, love and connection.</p>
+        <p><a href="/setup">Begin Your Journey</a> · <a href="/store">Browse Gift Shop</a></p>
+      </main>
+    <!--root:end--></div>
+    <script>
+      // Couples' session pages stay out of search results.
+      if (location.pathname.indexOf("/session/") === 0) {
+        var robots = document.createElement("meta");
+        robots.name = "robots";
+        robots.content = "noindex, nofollow";
+        document.head.appendChild(robots);
+      }
+      // The text above is the home page's, so don't flash it elsewhere.
+      if (location.pathname !== "/" && location.pathname.indexOf("/store/products/") !== 0) {
+        document.getElementById("root").textContent = "";
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
