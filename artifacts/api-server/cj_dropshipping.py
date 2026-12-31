@@ -111,6 +111,11 @@ def _normalize_product(sku, raw, blurb=None):
 
 
 def _fetch_product(sku):
+    """Return CJ's raw product record for a SKU, cached for an hour.
+
+    Only raw records are cached: the markup is applied by _normalize_product,
+    so caching its output would mark the price up again on every read.
+    """
     cached = _product_cache.get(sku)
     if cached and cached["expires_at"] > time.time():
         return cached["product"]
@@ -133,6 +138,7 @@ def _fetch_product(sku):
     if not items:
         raise RuntimeError(f"CJ product query returned no results for {sku}")
 
+    _product_cache[sku] = {"product": items[0], "expires_at": time.time() + PRODUCT_CACHE_TTL}
     return items[0]
 
 
@@ -250,9 +256,7 @@ def get_gift_products():
     for pid, blurb in entries:
         try:
             raw = _fetch_product(pid)
-            product = _normalize_product(pid, raw, blurb)
-            _product_cache[pid] = {"product": product, "expires_at": time.time() + PRODUCT_CACHE_TTL}
-            gifts.append(product)
+            gifts.append(_normalize_product(pid, raw, blurb))
         except Exception as exc:
             logging.error(f"Failed to fetch CJ product {pid}: {exc}")
 

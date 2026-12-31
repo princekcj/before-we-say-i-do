@@ -31,8 +31,6 @@ _static_folder = STATIC_DIR if os.path.isdir(STATIC_DIR) else None
 app = Flask(__name__, static_folder=_static_folder, static_url_path="")
 CORS(app)
 
-# In-memory typing presence: { session_id: { 'partner1': timestamp, 'partner2': timestamp } }
-typing_presence: dict = {}
 DB_WRITE_ATTEMPTS = 3
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
@@ -145,6 +143,12 @@ def init_db():
                     connection_suggestions TEXT[],
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                CREATE TABLE IF NOT EXISTS typing_presence (
+                    session_id TEXT NOT NULL,
+                    partner TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (session_id, partner)
+                );
                 CREATE TABLE IF NOT EXISTS waitlist (
                     id SERIAL PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -196,7 +200,7 @@ def init_db():
                     quantity INTEGER NOT NULL DEFAULT 1,
                     unit_amount_cents INTEGER,
                     currency TEXT NOT NULL DEFAULT 'usd',
-                    stripe_checkout_session_id TEXT UNIQUE NOT NULL,
+                    stripe_checkout_session_id TEXT NOT NULL,
                     stripe_payment_intent_id TEXT,
                     status TEXT NOT NULL DEFAULT 'pending',
                     shipping_name TEXT,
@@ -208,6 +212,8 @@ def init_db():
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
 
+                -- Older tables had a unique id here, which rejected multi-item carts.
+                ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_stripe_checkout_session_id_key;
                 ALTER TABLE orders
                     ADD COLUMN IF NOT EXISTS session_id TEXT,
                     ADD COLUMN IF NOT EXISTS partner TEXT,
@@ -226,6 +232,9 @@ def init_db():
                     ADD COLUMN IF NOT EXISTS cj_error TEXT,
                     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+                CREATE INDEX IF NOT EXISTS orders_checkout_session_idx
+                    ON orders (stripe_checkout_session_id);
             """)
     finally:
         conn.close()
@@ -810,6 +819,14 @@ def stripe_webhook():
 
 
 def _fulfill_order(checkout_session):
+    """Order every item of a paid checkout from CJdropshipping.
+
+    A cart has one order row per item, all sharing the checkout session id.
+    Stripe can deliver the same event more than once, so each row is claimed
+    (paid -> fulfilling) before ordering and is never ordered twice. A repeat
+    delivery picks up any rows an interrupted run didn't reach. A row left in
+    'fulfilling' was interrupted mid-order: check it in CJ before retrying.
+    """
     checkout_session_id = checkout_session.get("id")
     shipping = stripe_checkout.extract_shipping(checkout_session)
     payment_intent_id = checkout_session.get("payment_intent")
@@ -826,8 +843,7 @@ def _fulfill_order(checkout_session):
                     shipping_address = %s,
                     customer_email = %s,
                     updated_at = NOW()
-                WHERE stripe_checkout_session_id = %s
-                RETURNING *
+                WHERE stripe_checkout_session_id = %s AND status = 'pending'
                 """,
                 (
                     payment_intent_id,
@@ -837,37 +853,75 @@ def _fulfill_order(checkout_session):
                     checkout_session_id,
                 ),
             )
-            order = cur.fetchone()
     finally:
         conn.close()
 
-    if not order:
-        logging.error(f"No matching order found for checkout session {checkout_session_id}")
-        return
+    while True:
+        order = _claim_paid_order(checkout_session_id)
+        if not order:
+            return
+        _place_cj_order(order, shipping)
 
-    order_number = f"BWSID-{order['id']}"
+
+def _claim_paid_order(checkout_session_id):
+    conn = get_db()
     try:
-        result = create_cj_order(order_number, order["sku"], order["quantity"], shipping)
-        conn = get_db()
-        try:
-            with conn, conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE orders SET status = 'fulfilled', cj_order_id = %s, updated_at = NOW() WHERE id = %s",
-                    (result.get("cjOrderId"), order["id"]),
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE orders SET status = 'fulfilling', updated_at = NOW()
+                WHERE id = (
+                    SELECT id FROM orders
+                    WHERE stripe_checkout_session_id = %s AND status = 'paid'
+                    ORDER BY id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
                 )
-        finally:
-            conn.close()
+                RETURNING *
+                """,
+                (checkout_session_id,),
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def _place_cj_order(order, shipping):
+    try:
+        result = create_cj_order(f"BWSID-{order['id']}", order["sku"], order["quantity"], shipping)
+        status, cj_order_id, error = "fulfilled", result.get("cjOrderId"), None
     except Exception as exc:
         logging.exception(f"CJ fulfillment failed for order {order['id']}")
-        conn = get_db()
-        try:
-            with conn, conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE orders SET status = 'fulfillment_failed', cj_error = %s, updated_at = NOW() WHERE id = %s",
-                    (str(exc), order["id"]),
-                )
-        finally:
-            conn.close()
+        status, cj_order_id, error = "fulfillment_failed", None, str(exc)
+
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE orders SET status = %s, cj_order_id = %s, cj_error = %s, updated_at = NOW() WHERE id = %s",
+                (status, cj_order_id, error, order["id"]),
+            )
+    finally:
+        conn.close()
+
+
+def _summarize_orders(rows):
+    """One status for the whole checkout, for the confirmation banner."""
+    statuses = {row["status"] for row in rows}
+    if "pending" in statuses:
+        status = "pending"
+    elif statuses & {"paid", "fulfilling"}:
+        status = "paid"
+    elif "fulfillment_failed" in statuses:
+        status = "fulfillment_failed"
+    else:
+        status = "fulfilled"
+
+    summary = format_order(rows[0])
+    summary["status"] = status
+    summary["productName"] = ", ".join(row["product_name"] or row["sku"] for row in rows)
+    summary["items"] = [format_order(row) for row in rows]
+    return summary
 
 
 @app.get("/api/orders")
@@ -880,17 +934,17 @@ def get_order_by_checkout_session():
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM orders WHERE stripe_checkout_session_id = %s",
+                "SELECT * FROM orders WHERE stripe_checkout_session_id = %s ORDER BY id",
                 (checkout_session_id,),
             )
-            order = cur.fetchone()
+            rows = cur.fetchall()
     finally:
         conn.close()
 
-    if not order:
+    if not rows:
         return jsonify({"error": "Order not found"}), 404
 
-    return jsonify(format_order(order))
+    return jsonify(_summarize_orders(rows))
 
 
 # ── Cart Checkout (multi-item basket) ────────────────────────────────────────
@@ -1009,19 +1063,49 @@ def update_typing(session_id):
     partner = body.get("partner")
     if partner not in ("partner1", "partner2"):
         return jsonify({"error": "invalid partner"}), 400
-    if session_id not in typing_presence:
-        typing_presence[session_id] = {}
-    typing_presence[session_id][partner] = datetime.now(timezone.utc).timestamp()
+    # Stored in the database because serverless instances don't share memory.
+    try:
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO typing_presence (session_id, partner, updated_at)
+                    VALUES (%s, %s, NOW())
+                    ON CONFLICT (session_id, partner) DO UPDATE SET updated_at = NOW()
+                    """,
+                    (session_id, partner),
+                )
+        finally:
+            conn.close()
+    except Exception:
+        logging.exception("Could not record typing presence")
+        return jsonify({"ok": False})
     return jsonify({"ok": True})
 
 
 @app.get("/api/sessions/<session_id>/presence")
 def get_presence(session_id):
-    now = datetime.now(timezone.utc).timestamp()
-    presence = typing_presence.get(session_id, {})
+    typing = set()
+    try:
+        conn = get_db()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT partner FROM typing_presence
+                    WHERE session_id = %s AND updated_at > NOW() - INTERVAL '3 seconds'
+                    """,
+                    (session_id,),
+                )
+                typing = {row["partner"] for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception:
+        logging.exception("Could not read typing presence")
     return jsonify({
-        "partner1Typing": (now - presence.get("partner1", 0)) < 3,
-        "partner2Typing": (now - presence.get("partner2", 0)) < 3,
+        "partner1Typing": "partner1" in typing,
+        "partner2Typing": "partner2" in typing,
     })
 
 
