@@ -101,7 +101,7 @@ export default function Results() {
           const order = await res.json();
           if (cancelled) return;
           setOrderStatus({ status: order.status, productName: order.productName });
-          if (order.status === 'fulfilled' || order.status === 'fulfillment_failed' || attempts >= 10) return;
+          if (['fulfilled', 'received', 'fulfillment_failed'].includes(order.status) || attempts >= 10) return;
         }
       } catch {
         // ignore, retry below
@@ -361,6 +361,9 @@ export default function Results() {
                       )}
                       {orderStatus?.status === 'fulfilled' && (
                         <p className="text-foreground font-medium">Your gift is ordered! It'll ship directly to the address you provided.</p>
+                      )}
+                      {orderStatus?.status === 'received' && (
+                        <p className="text-foreground font-medium">Payment received — your order is in and we're preparing it.</p>
                       )}
                       {orderStatus?.status === 'fulfillment_failed' && (
                         <p className="text-foreground font-medium">Payment succeeded, but we hit a snag placing the order. We'll follow up by email to sort it out.</p>

@@ -889,7 +889,8 @@ def _claim_paid_order(checkout_session_id):
 def _place_cj_order(order, shipping):
     try:
         result = create_cj_order(f"BWSID-{order['id']}", order["sku"], order["quantity"], shipping)
-        status, cj_order_id, error = "fulfilled", result.get("cjOrderId"), None
+        status = "fulfilled" if result.get("paid") else "awaiting_cj_payment"
+        cj_order_id, error = result.get("cjOrderId"), None
     except Exception as exc:
         logging.exception(f"CJ fulfillment failed for order {order['id']}")
         status, cj_order_id, error = "fulfillment_failed", None, str(exc)
@@ -914,6 +915,8 @@ def _summarize_orders(rows):
         status = "paid"
     elif "fulfillment_failed" in statuses:
         status = "fulfillment_failed"
+    elif "awaiting_cj_payment" in statuses:
+        status = "received"
     else:
         status = "fulfilled"
 
