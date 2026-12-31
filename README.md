@@ -19,7 +19,9 @@ The Vite server proxies `/api/*` to Flask, so the browser still talks to one fro
 | --- | --- |
 | `DATABASE_URL` | Sessions, answers, waitlist, orders |
 | `ANTHROPIC_API_KEY` | AI reflections |
-| `CJ_DROPSHIPPING_EMAIL`, `CJ_DROPSHIPPING_API_KEY`, `CJ_GIFT_PRODUCT_IDS` | Gift shop products |
+| `CJ_DROPSHIPPING_API_KEY`, `CJ_GIFT_PRODUCT_IDS` | Gift shop products and ordering |
+| `CJ_AUTO_PAY` | Optional. `true` pays each CJ order from your CJ balance. Otherwise orders are created unpaid for you to pay in CJ |
+| `CJ_SANDBOX` | Optional. `true` creates CJ sandbox (test) orders |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Gift checkout |
 | `SMTP_USER`, `SMTP_PASSWORD` | Waitlist notification email |
 

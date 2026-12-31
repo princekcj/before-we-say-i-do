@@ -57,7 +57,7 @@ export default function Store() {
         .then(data => {
           if (!data) return;
           setOrderStatus({ status: data.status, productName: data.productName });
-          if (data.status === 'fulfilled' || data.status === 'fulfillment_failed') {
+          if (['fulfilled', 'received', 'fulfillment_failed'].includes(data.status)) {
             clearInterval(poll);
           }
         })
@@ -131,6 +131,9 @@ export default function Store() {
                 )}
                 {orderStatus?.status === 'fulfilled' && (
                   <p className="text-foreground font-medium">Your gift is on its way! It'll ship directly to the address you provided.</p>
+                )}
+                {orderStatus?.status === 'received' && (
+                  <p className="text-foreground font-medium">Payment received — your order is in and we're preparing it.</p>
                 )}
                 {orderStatus?.status === 'fulfillment_failed' && (
                   <p className="text-foreground font-medium">Payment succeeded, but we hit a snag placing the order. We'll follow up by email to sort it out.</p>

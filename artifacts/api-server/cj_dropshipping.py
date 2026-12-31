@@ -17,8 +17,26 @@ import time
 
 import requests
 
-CJ_EMAIL = os.environ.get("CJ_DROPSHIPPING_EMAIL")
 CJ_API_KEY = os.environ.get("CJ_DROPSHIPPING_API_KEY")
+# Off by default: orders are created unpaid, to be paid in the CJ dashboard.
+# "true" pays each order from the CJ balance as it is placed.
+CJ_AUTO_PAY = os.environ.get("CJ_AUTO_PAY", "").strip().lower() == "true"
+# "true" marks orders as CJ sandbox (test) orders.
+CJ_SANDBOX = os.environ.get("CJ_SANDBOX", "").strip().lower() == "true"
+
+# CJ allows one request per second.
+MIN_REQUEST_INTERVAL = 1.1
+_last_request_at = 0.0
+
+COUNTRY_NAMES = {
+    "US": "United States",
+    "CA": "Canada",
+    "GB": "United Kingdom",
+    "AU": "Australia",
+    "NZ": "New Zealand",
+    "IE": "Ireland",
+}
+INSUFFICIENT_BALANCE = 1604000
 
 # Minimum markup applied on top of CJ's cost price. 300% markup means the
 # sale price is at least 4x CJ's cost (cost + 300% of cost). Kept here so
@@ -53,7 +71,15 @@ PRODUCT_CACHE_TTL = 60 * 60
 
 
 def _has_credentials():
-    return bool(CJ_EMAIL and CJ_API_KEY)
+    return bool(CJ_API_KEY)
+
+
+def _throttle():
+    global _last_request_at
+    wait = _last_request_at + MIN_REQUEST_INTERVAL - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_request_at = time.monotonic()
 
 
 def _get_access_token():
@@ -63,12 +89,13 @@ def _get_access_token():
 
     if not _has_credentials():
         raise RuntimeError(
-            "CJ_DROPSHIPPING_EMAIL and CJ_DROPSHIPPING_API_KEY must be set to fetch gift products."
+            "CJ_DROPSHIPPING_API_KEY must be set to fetch gift products."
         )
 
+    _throttle()
     resp = requests.post(
         f"{CJ_BASE_URL}/authentication/getAccessToken",
-        json={"email": CJ_EMAIL, "password": CJ_API_KEY},
+        json={"apiKey": CJ_API_KEY},
         timeout=10,
     )
     resp.raise_for_status()
@@ -121,6 +148,7 @@ def _fetch_product(sku):
         return cached["product"]
 
     token = _get_access_token()
+    _throttle()
     resp = requests.get(
         f"{CJ_BASE_URL}/product/list",
         params={"productSku": sku, "pageNum": 1, "pageSize": 1},
@@ -168,6 +196,7 @@ def _fetch_variant_id(pid, sku):
     CJ's order-creation API needs a vid, not a sku, per line item.
     """
     token = _get_access_token()
+    _throttle()
     resp = requests.get(
         f"{CJ_BASE_URL}/product/variant/query",
         params={"pid": pid},
@@ -192,24 +221,60 @@ def _fetch_variant_id(pid, sku):
     raise RuntimeError(f"No matching CJ variant found for sku {sku} under product {pid}")
 
 
+def _cheapest_logistic(vid, quantity, country_code):
+    """Name of the cheapest CJ shipping method from China to this country."""
+    token = _get_access_token()
+    _throttle()
+    resp = requests.post(
+        f"{CJ_BASE_URL}/logistic/freightCalculate",
+        json={
+            "startCountryCode": "CN",
+            "endCountryCode": country_code,
+            "products": [{"vid": vid, "quantity": quantity}],
+        },
+        headers={"CJ-Access-Token": token, "Content-Type": "application/json"},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if not payload.get("result"):
+        raise RuntimeError(f"CJ freight query failed: {payload.get('message')}")
+
+    options = [o for o in payload.get("data") or [] if o.get("logisticPrice") is not None]
+    if not options:
+        raise RuntimeError(f"CJ has no shipping method to {country_code} for this item")
+    return min(options, key=lambda o: float(o["logisticPrice"]))["logisticName"]
+
+
 def create_cj_order(order_number, sku, quantity, shipping):
-    """Place a real fulfillment order with CJdropshipping for a paid gift.
+    """Create a fulfillment order with CJdropshipping for a paid gift.
+
+    Returns {"cjOrderId", "paid", "raw"}. "paid" is False when the order still
+    needs paying in CJ (auto-pay off, or not enough balance).
 
     `shipping` is a dict with: name, address1, address2, city, province,
     zip, country_code, phone, email.
     """
     if not _has_credentials():
-        raise RuntimeError("CJ_DROPSHIPPING_EMAIL/CJ_DROPSHIPPING_API_KEY must be set to place orders.")
+        raise RuntimeError("CJ_DROPSHIPPING_API_KEY must be set to place orders.")
 
     raw = _fetch_product(sku)
     pid = raw.get("pid") or sku
     vid = raw.get("vid") or _fetch_variant_id(pid, sku)
 
+    country_code = shipping.get("country_code")
+    logistic_name = _cheapest_logistic(vid, quantity, country_code)
+
     token = _get_access_token()
     body = {
         "orderNumber": order_number,
+        "logisticName": logistic_name,
+        "shippingCountry": COUNTRY_NAMES.get(country_code, country_code),
+        "payType": 2 if CJ_AUTO_PAY else 3,
+        "isSandbox": 1 if CJ_SANDBOX else 0,
         "shippingCustomerName": shipping.get("name"),
-        "shippingCountryCode": shipping.get("country_code"),
+        "shippingCountryCode": country_code,
         "shippingProvince": shipping.get("province") or shipping.get("city"),
         "shippingCity": shipping.get("city"),
         "shippingAddress": shipping.get("address1"),
@@ -221,6 +286,7 @@ def create_cj_order(order_number, sku, quantity, shipping):
         "products": [{"vid": vid, "quantity": quantity}],
     }
 
+    _throttle()
     resp = requests.post(
         f"{CJ_BASE_URL}/shopping/order/createOrderV2",
         json=body,
@@ -230,12 +296,19 @@ def create_cj_order(order_number, sku, quantity, shipping):
     resp.raise_for_status()
     payload = resp.json()
 
-    if not payload.get("result"):
+    data = payload.get("data") or {}
+    cj_order_id = data.get("orderId") or data.get("orderNum")
+    short_of_balance = payload.get("code") == INSUFFICIENT_BALANCE and cj_order_id
+
+    if not payload.get("result") and not short_of_balance:
         raise RuntimeError(f"CJ order creation failed for {order_number}: {payload.get('message')}")
 
-    data = payload.get("data") or {}
+    if data.get("logisticsMiss"):
+        logging.warning("CJ order %s has no shipping method; set one in CJ.", order_number)
+
     return {
-        "cjOrderId": data.get("orderId") or data.get("orderNum"),
+        "cjOrderId": cj_order_id,
+        "paid": CJ_AUTO_PAY and not short_of_balance and not data.get("logisticsMiss"),
         "raw": data,
     }
 
@@ -248,7 +321,7 @@ def get_gift_products():
 
     if not _has_credentials():
         logging.warning(
-            "CJ_DROPSHIPPING_EMAIL/CJ_DROPSHIPPING_API_KEY not set; skipping gift product lookup."
+            "CJ_DROPSHIPPING_API_KEY not set; skipping gift product lookup."
         )
         return []
 
