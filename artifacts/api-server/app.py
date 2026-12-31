@@ -11,11 +11,20 @@ from datetime import datetime, timezone
 
 import psycopg2
 import psycopg2.extras
-from flask import Flask, request, jsonify, send_from_directory, send_file
+from flask import Flask, request, jsonify, make_response, send_from_directory, send_file
 from flask_cors import CORS
 import anthropic
 
-from cj_dropshipping import get_gift_products, create_cj_order, _fetch_product, _normalize_product
+import seo
+from db_config import find_database_url
+from cj_dropshipping import (
+    get_gift_products,
+    create_cj_order,
+    delivery_charge_cents,
+    _fetch_product,
+    _normalize_product,
+    _parse_product_ids,
+)
 import stripe_checkout
 
 logging.basicConfig(level=logging.INFO)
@@ -33,8 +42,13 @@ CORS(app)
 
 DB_WRITE_ATTEMPTS = 3
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
-PG_ENV_VARS = ("PGDATABASE", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD")
+# Lets Vercel's CDN serve product data for an hour, then refresh in the
+# background: CJ allows one request a second, so uncached pages are slow.
+SHARED_CACHE = "public, s-maxage=3600, stale-while-revalidate=86400"
+
+DATABASE_URL_NAME, DATABASE_URL = find_database_url()
+# PGPORT is optional: Neon's integration leaves it out.
+PG_ENV_VARS = ("PGDATABASE", "PGHOST", "PGUSER", "PGPASSWORD")
 
 
 def has_pg_env_config():
@@ -43,16 +57,16 @@ def has_pg_env_config():
 
 def describe_db_config():
     if DATABASE_URL:
-        return "DATABASE_URL"
+        return DATABASE_URL_NAME
     if has_pg_env_config():
-        return "PGDATABASE/PGHOST/PGPORT/PGUSER/PGPASSWORD"
+        return "PGDATABASE/PGHOST/PGUSER/PGPASSWORD"
     return None
 
 
 def missing_db_config_message():
     return (
         "Database connection is not configured. Set DATABASE_URL or all of "
-        "PGDATABASE, PGHOST, PGPORT, PGUSER, and PGPASSWORD."
+        "PGDATABASE, PGHOST, PGUSER, and PGPASSWORD."
     )
 
 
@@ -94,7 +108,7 @@ def get_db():
         return psycopg2.connect(
             dbname=os.environ["PGDATABASE"],
             host=os.environ["PGHOST"],
-            port=os.environ["PGPORT"],
+            port=os.environ.get("PGPORT", "5432"),
             user=os.environ["PGUSER"],
             password=os.environ["PGPASSWORD"],
             cursor_factory=psycopg2.extras.RealDictCursor,
@@ -358,7 +372,16 @@ def send_waitlist_email(name: str, email: str):
 
 @app.get("/api/healthz")
 def health_check():
-    return jsonify({"status": "ok"})
+    if not describe_db_config():
+        database = "not configured"
+    else:
+        try:
+            get_db().close()
+            database = "connected"
+        except Exception:
+            logging.exception("Health check could not connect to the database")
+            database = "cannot connect"
+    return jsonify({"status": "ok", "database": database})
 
 
 # ── Individual product API ────────────────────────────────────────────────────
@@ -373,174 +396,51 @@ def get_product(sku):
         return jsonify({"error": "Product not found"}), 404
 
     gift = _normalize_product(sku, raw)
-    return jsonify(gift)
+    response = jsonify(gift)
+    response.headers["Cache-Control"] = SHARED_CACHE
+    return response
 
 
-# ── Product page SSR (OG / JSON-LD meta injection) ───────────────────────────
-
-_BOT_AGENTS = (
-    "facebookexternalhit", "twitterbot", "linkedinbot", "slackbot",
-    "discordbot", "telegrambot", "whatsapp", "googlebot", "bingbot",
-    "applebot", "rogerbot", "embedly", "quora link preview", "showyoubot",
-    "outbrain", "pinterest", "vkshare", "w3c_validator", "redditbot",
-)
-
-def _is_bot(user_agent: str) -> bool:
-    ua = (user_agent or "").lower()
-    return any(bot in ua for bot in _BOT_AGENTS)
-
-
-def _build_product_html(sku: str, gift: dict | None, is_bot: bool) -> str:
-    """Return a complete HTML page for a product.
-
-    For bots: pure static HTML + meta tags, no JS bundle needed.
-    For browsers: the built SPA index.html with OG meta injected (if built),
-                  otherwise a minimal redirect page.
-    """
-    canonical = f"/store/products/{sku}"
-
-    if gift:
-        name      = gift.get("name", "Gift")
-        desc      = gift.get("blurb") or f"{name} — a thoughtful gift for the journey ahead."
-        image     = gift.get("image", "")
-        price_raw = gift.get("price")
-        try:
-            price_num = float(str(price_raw).replace(",", "").replace("$", ""))
-            price_fmt = f"${price_num:.2f}"
-        except (TypeError, ValueError):
-            price_num = None
-            price_fmt = ""
-    else:
-        name = "Gift Shop — Before We Say I Do"
-        desc = "Thoughtful gifts for the journey ahead."
-        image = ""
-        price_num = None
-        price_fmt = ""
-
-    def esc(s):
-        return str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-
-    offers_ld = ""
-    if price_num:
-        offers_ld = f"""
-        "offers": {{
-          "@type": "Offer",
-          "priceCurrency": "USD",
-          "price": "{price_num:.2f}",
-          "availability": "https://schema.org/InStock",
-          "seller": {{ "@type": "Organization", "name": "Before We Say I Do" }}
-        }},"""
-
-    json_ld = f"""{{
-      "@context": "https://schema.org",
-      "@type": "Product",
-      "name": "{esc(name)}",
-      "image": ["{esc(image)}"],
-      "description": "{esc(desc)}",
-      "url": "https://beforewesayido.app{canonical}",{offers_ld}
-      "brand": {{ "@type": "Brand", "name": "Before We Say I Do" }}
-    }}"""
-
-    meta_block = f"""
-    <!-- Primary Meta -->
-    <title>{esc(name)} — Before We Say I Do</title>
-    <meta name="description" content="{esc(desc)}" />
-    <link rel="canonical" href="{canonical}" />
-
-    <!-- Open Graph / Facebook -->
-    <meta property="og:type" content="product" />
-    <meta property="og:title" content="{esc(name)}" />
-    <meta property="og:description" content="{esc(desc)}" />
-    <meta property="og:image" content="{esc(image)}" />
-    <meta property="og:url" content="{canonical}" />
-    <meta property="og:site_name" content="Before We Say I Do" />
-    {f'<meta property="product:price:amount" content="{price_num:.2f}" />' if price_num else ""}
-    {f'<meta property="product:price:currency" content="USD" />' if price_num else ""}
-
-    <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="{esc(name)}" />
-    <meta name="twitter:description" content="{esc(desc)}" />
-    <meta name="twitter:image" content="{esc(image)}" />
-
-    <!-- JSON-LD structured data -->
-    <script type="application/ld+json">{json_ld}</script>
-"""
-
-    # ── Option 1: inject into the built SPA index.html (best) ──────────────
-    static_dir = app.static_folder
-    if static_dir and os.path.isdir(static_dir):
-        index_path = os.path.join(static_dir, "index.html")
-        if os.path.isfile(index_path):
-            with open(index_path, "r", encoding="utf-8") as fh:
-                html = fh.read()
-            # Replace the generic <title> with our product title so meta is set
-            # before React boots, then inject all other tags right before </head>.
-            import re as _re
-            html = _re.sub(r"<title>[^<]*</title>", "", html, count=1)
-            html = html.replace("</head>", meta_block + "\n  </head>", 1)
-            return html
-
-    # ── Option 2: standalone SSR page (development / crawler-only fallback) ─
-    product_body = ""
-    if gift and not is_bot:
-        # Redirect browsers to the SPA if no built bundle is present
-        product_body = f"""
-        <p style="font-family:sans-serif;color:#666;margin-top:2rem;">
-          Loading&hellip;
-          <script>window.location.href='{canonical}';</script>
-        </p>"""
-    elif gift:
-        # Pure static content for bots
-        product_body = f"""
-        <div style="max-width:700px;margin:2rem auto;font-family:Georgia,serif;padding:1rem;">
-          {"<img src='" + esc(image) + "' alt='" + esc(name) + "' style='max-width:100%;border-radius:12px;'/>" if image else ""}
-          <h1 style="margin-top:1.5rem;">{esc(name)}</h1>
-          {"<p style='font-size:1.4rem;color:#b5973c;font-weight:bold;'>" + esc(price_fmt) + "</p>" if price_fmt else ""}
-          {"<p style='color:#555;line-height:1.6;'>" + esc(desc) + "</p>" if desc else ""}
-          <a href="{canonical}" style="display:inline-block;margin-top:1rem;padding:.75rem 1.5rem;
-             background:#b5973c;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold;">
-            View Product
-          </a>
-        </div>"""
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  {meta_block}
-</head>
-<body>
-  {product_body}
-</body>
-</html>"""
-
+# ── Pages for search engines and AI crawlers ────────────────────────────────
 
 @app.get("/store/products/<sku>")
 def product_page_ssr(sku):
-    """SSR entry-point for product pages.
+    """Product page with its content and meta tags already in the HTML.
 
-    - Crawlers/bots receive a fully static HTML page with OG + JSON-LD tags.
-    - Browsers receive the built SPA index.html with the same meta tags injected,
-      so React boots and takes over for the interactive experience.
-    - In development (no built bundle) browsers get a lightweight redirect page.
+    Most AI crawlers don't run JavaScript. Everyone gets the same HTML; in
+    browsers React then takes over.
     """
-    ua = request.headers.get("User-Agent", "")
-    bot = _is_bot(ua)
-
+    gift, status = None, 200
     try:
-        raw = _fetch_product(sku)
-        gift = _normalize_product(sku, raw)
+        gift = _normalize_product(sku, _fetch_product(sku))
     except Exception as exc:
-        logging.warning(f"Product SSR fetch failed for {sku}: {exc}")
-        gift = None
+        logging.warning(f"Product page: could not load {sku}: {exc}")
+        # 404 only when CJ says there is no such product; 503 means try later.
+        status = 404 if "returned no results" in str(exc) else 503
 
-    html = _build_product_html(sku, gift, is_bot=bot)
-    return html, 200, {"Content-Type": "text/html; charset=utf-8"}
+    listed = sku in [entry for entry, _ in _parse_product_ids()]
+    html = seo.product_page(
+        app.static_folder, seo.site_url(request), sku, gift, indexable=bool(gift) and listed
+    )
+    response = make_response(html, status)
+    response.headers["Content-Type"] = "text/html; charset=utf-8"
+    if gift:
+        response.headers["Cache-Control"] = SHARED_CACHE
+    return response
 
 
-# ── Sessions ──────────────────────────────────────────────────────────────────
+@app.get("/robots.txt")
+def robots_txt():
+    return seo.robots_txt(seo.site_url(request)), 200, {"Content-Type": "text/plain; charset=utf-8"}
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    # Built from the configured SKUs, so it needs no calls to CJ.
+    skus = [sku for sku, _ in _parse_product_ids()]
+    xml = seo.sitemap_xml(seo.site_url(request), skus)
+    return xml, 200, {"Content-Type": "application/xml; charset=utf-8"}
+
 
 @app.post("/api/sessions")
 def create_session():
@@ -727,7 +627,11 @@ def list_gifts():
         logging.error(f"Failed to load gift products: {exc}")
         return jsonify({"gifts": []})
 
-    return jsonify({"gifts": gifts})
+    response = jsonify({"gifts": gifts})
+    # A partial list is not cached, so missing products are retried.
+    if gifts and len(gifts) == len(_parse_product_ids()):
+        response.headers["Cache-Control"] = SHARED_CACHE
+    return response
 
 
 # ── Gift Checkout (Stripe + CJdropshipping fulfillment) ─────────────────────
@@ -747,10 +651,13 @@ def create_checkout():
     body = get_json_body()
     session_id = body.get("sessionId") or None
     sku = body.get("sku")
-    quantity = int(body.get("quantity") or 1)
+    quantity = max(1, int(body.get("quantity") or 1))
+    country = str(body.get("country") or "US").upper()
 
     if not sku:
         return jsonify({"error": "sku is required"}), 400
+    if country not in stripe_checkout.SHIPPING_COUNTRIES:
+        return jsonify({"error": "Sorry, we don't deliver to that country."}), 400
 
     try:
         raw = _fetch_product(sku)
@@ -762,6 +669,13 @@ def create_checkout():
     unit_amount = stripe_checkout.parse_price_to_cents(gift.get("price"))
     if not unit_amount:
         return jsonify({"error": "This gift doesn't have a valid price right now."}), 502
+
+    try:
+        delivery_cents = delivery_charge_cents([(sku, quantity)], country)
+    except Exception as exc:
+        # Never sell without a delivery price: we would pay it ourselves.
+        logging.error(f"Checkout aborted, no delivery quote for {sku} to {country}: {exc}")
+        return jsonify({"error": "Could not price delivery right now. Please try again."}), 502
 
     origin = _get_frontend_origin()
     if session_id:
@@ -778,6 +692,8 @@ def create_checkout():
             session_id=session_id,
             success_url=success_url,
             cancel_url=cancel_url,
+            country_code=country,
+            delivery_cents=delivery_cents,
         )
     except Exception as exc:
         logging.exception("Failed to create Stripe checkout session")
@@ -974,6 +890,10 @@ def cart_checkout():
     if not items or not isinstance(items, list):
         return jsonify({"error": "items array is required"}), 400
 
+    country = str(body.get("country") or "US").upper()
+    if country not in stripe_checkout.SHIPPING_COUNTRIES:
+        return jsonify({"error": "Sorry, we don't deliver to that country."}), 400
+
     # Fetch and normalise every product up-front — fail fast before creating anything in Stripe
     resolved = []
     for item in items:
@@ -1000,6 +920,14 @@ def cart_checkout():
         success_url = f"{origin}/store?checkout=success&checkout_session_id={{CHECKOUT_SESSION_ID}}"
         cancel_url  = f"{origin}/store?checkout=cancelled"
 
+    try:
+        delivery_cents = delivery_charge_cents(
+            [(r["sku"], r["quantity"]) for r in resolved], country
+        )
+    except Exception as exc:
+        logging.error(f"Cart checkout aborted, no delivery quote to {country}: {exc}")
+        return jsonify({"error": "Could not price delivery right now. Please try again."}), 502
+
     # Build the Stripe line items list
     import stripe as _stripe
     line_items = []
@@ -1021,7 +949,7 @@ def cart_checkout():
             mode="payment",
             payment_method_types=["card"],
             line_items=line_items,
-            shipping_address_collection={"allowed_countries": stripe_checkout.SHIPPING_COUNTRIES},
+            **stripe_checkout.delivery_params(country, delivery_cents),
             phone_number_collection={"enabled": True},
             success_url=success_url,
             cancel_url=cancel_url,

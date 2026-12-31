@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearch, useLocation } from 'wouter';
+import { Helmet } from 'react-helmet-async';
 import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -68,6 +69,11 @@ export default function Store() {
 
   return (
     <div className="min-h-screen bg-background px-4 py-10">
+
+      <Helmet>
+        <title>Gifts for Engaged Couples | Before We Say I Do</title>
+        <link rel="canonical" href={`${window.location.origin}/store`} />
+      </Helmet>
 
       {/* Cart drawer */}
       <CartDrawer

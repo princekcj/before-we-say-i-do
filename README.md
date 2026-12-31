@@ -17,7 +17,8 @@ The Vite server proxies `/api/*` to Flask, so the browser still talks to one fro
 
 | Variable | Needed for |
 | --- | --- |
-| `DATABASE_URL` | Sessions, answers, waitlist, orders |
+| `DATABASE_URL` | Sessions, answers, waitlist, orders (`POSTGRES_URL` or a prefixed name also works) |
+| `SITE_URL` | Your public address, for the sitemap and search tags (optional on Vercel) |
 | `ANTHROPIC_API_KEY` | AI reflections |
 | `CJ_DROPSHIPPING_API_KEY`, `CJ_GIFT_PRODUCT_IDS` | Gift shop products and ordering |
 | `CJ_AUTO_PAY` | Optional. `true` pays each CJ order from your CJ balance. Otherwise orders are created unpaid for you to pay in CJ |

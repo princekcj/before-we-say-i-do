@@ -78,6 +78,19 @@ function apiPreviewProxyPlugin(target: string): Plugin {
   };
 }
 
+// Absolute addresses for social previews and structured data. Vercel provides
+// the production domain at build time; SITE_URL overrides it.
+function siteUrlPlugin(): Plugin {
+  const domain = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const siteUrl = (
+    process.env.SITE_URL || (domain ? `https://${domain}` : "")
+  ).replace(/\/$/, "");
+  return {
+    name: "bwsid-site-url",
+    transformIndexHtml: (html) => html.replaceAll("%SITE_URL%", siteUrl),
+  };
+}
+
 const apiProxy = {
   "/api": {
     target: apiProxyTarget,
@@ -90,6 +103,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    siteUrlPlugin(),
     apiPreviewProxyPlugin(apiProxyTarget),
     ...(isDev
       ? [(await import("@replit/vite-plugin-runtime-error-modal")).default()]

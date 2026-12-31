@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { Helmet } from "react-helmet-async";
 import { motion } from "framer-motion";
 import {
   Heart,
@@ -51,6 +52,11 @@ export default function Home() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-6 relative overflow-hidden bg-background">
+      <Helmet>
+        <title>Before We Say I Do | Premarital Questions for Couples</title>
+        <link rel="canonical" href={`${window.location.origin}/`} />
+      </Helmet>
+
       {/* Soft gradient blobs */}
       <div className="absolute top-[-20%] left-[-10%] w-[60%] h-[60%] bg-primary/5 rounded-full blur-[120px] z-0" />
       <div className="absolute bottom-[-20%] right-[-10%] w-[60%] h-[60%] bg-primary/8 rounded-full blur-[150px] z-0" />

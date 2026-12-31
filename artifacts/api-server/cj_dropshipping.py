@@ -38,10 +38,9 @@ COUNTRY_NAMES = {
 }
 INSUFFICIENT_BALANCE = 1604000
 
-# Minimum markup applied on top of CJ's cost price. 300% markup means the
-# sale price is at least 4x CJ's cost (cost + 300% of cost). Kept here so
-# both the displayed price and the Stripe checkout charge stay in sync.
-MARKUP_MULTIPLIER = 4.0
+# 100% markup: shoppers pay twice what CJ charges us, for the item and for
+# delivery. Kept here so the displayed price and the Stripe charge stay in sync.
+MARKUP_MULTIPLIER = 2.0
 
 
 def apply_markup(price):
@@ -121,7 +120,13 @@ def _normalize_product(sku, raw, blurb=None):
     if isinstance(image, list):
         image = image[0] if image else ""
 
-    raw_price = raw.get("sellPrice") or raw.get("productSellPrice") or raw.get("price")
+    # unitCost is the exact price of the variant we order, when CJ lists a range.
+    raw_price = (
+        raw.get("unitCost")
+        or raw.get("sellPrice")
+        or raw.get("productSellPrice")
+        or raw.get("price")
+    )
     price = apply_markup(raw_price)
 
     # Prefer the real pid returned by CJ for the product URL; fall back to the sku.
@@ -166,8 +171,18 @@ def _fetch_product(sku):
     if not items:
         raise RuntimeError(f"CJ product query returned no results for {sku}")
 
-    _product_cache[sku] = {"product": items[0], "expires_at": time.time() + PRODUCT_CACHE_TTL}
-    return items[0]
+    product = items[0]
+    if len(set(re.findall(r"\d+\.?\d*", str(product.get("sellPrice") or "")))) > 1:
+        try:
+            variant = _fetch_variant(product.get("pid") or sku, sku)
+            product["vid"] = variant.get("vid")
+            product["unitCost"] = variant.get("variantSellPrice")
+        except Exception as exc:
+            # Falls back to the top of the range, so never priced below cost.
+            logging.warning(f"No exact variant price for {sku}: {exc}")
+
+    _product_cache[sku] = {"product": product, "expires_at": time.time() + PRODUCT_CACHE_TTL}
+    return product
 
 
 def _parse_product_ids():
@@ -190,11 +205,8 @@ def _parse_product_ids():
     return entries
 
 
-def _fetch_variant_id(pid, sku):
-    """Look up the CJ variant id (vid) for a given product id + sku.
-
-    CJ's order-creation API needs a vid, not a sku, per line item.
-    """
+def _fetch_variant(pid, sku):
+    """Look up the CJ variant for a given product id + sku."""
     token = _get_access_token()
     _throttle()
     resp = requests.get(
@@ -212,17 +224,23 @@ def _fetch_variant_id(pid, sku):
     variants = payload.get("data") or []
     for variant in variants:
         if variant.get("variantSku") == sku:
-            return variant.get("vid")
+            return variant
 
     # Fall back to the first variant if there's only one and the sku didn't match exactly
     if len(variants) == 1:
-        return variants[0].get("vid")
+        return variants[0]
 
     raise RuntimeError(f"No matching CJ variant found for sku {sku} under product {pid}")
 
 
+def _resolve_vid(sku):
+    """CJ's order and freight APIs need a variant id (vid), not a sku."""
+    raw = _fetch_product(sku)
+    return raw.get("vid") or _fetch_variant(raw.get("pid") or sku, sku).get("vid")
+
+
 def _cheapest_logistic(vid, quantity, country_code):
-    """Name of the cheapest CJ shipping method from China to this country."""
+    """CJ's cheapest shipping option from China to this country."""
     token = _get_access_token()
     _throttle()
     resp = requests.post(
@@ -244,7 +262,24 @@ def _cheapest_logistic(vid, quantity, country_code):
     options = [o for o in payload.get("data") or [] if o.get("logisticPrice") is not None]
     if not options:
         raise RuntimeError(f"CJ has no shipping method to {country_code} for this item")
-    return min(options, key=lambda o: float(o["logisticPrice"]))["logisticName"]
+    return min(options, key=lambda o: float(o["logisticPrice"]))
+
+
+def delivery_charge_cents(items, country_code):
+    """What to charge the shopper for delivery: CJ's quote, marked up.
+
+    `items` is a list of (sku, quantity). Each is quoted separately because
+    each becomes its own CJ order.
+    """
+    cost = 0.0
+    for sku, quantity in items:
+        option = _cheapest_logistic(_resolve_vid(sku), quantity, country_code)
+        with_fees = sum(
+            float(option.get(key) or 0)
+            for key in ("logisticPrice", "taxesFee", "clearanceOperationFee")
+        )
+        cost += max(with_fees, float(option.get("totalPostageFee") or 0))
+    return int(round(cost * MARKUP_MULTIPLIER * 100))
 
 
 def create_cj_order(order_number, sku, quantity, shipping):
@@ -259,12 +294,10 @@ def create_cj_order(order_number, sku, quantity, shipping):
     if not _has_credentials():
         raise RuntimeError("CJ_DROPSHIPPING_API_KEY must be set to place orders.")
 
-    raw = _fetch_product(sku)
-    pid = raw.get("pid") or sku
-    vid = raw.get("vid") or _fetch_variant_id(pid, sku)
+    vid = _resolve_vid(sku)
 
     country_code = shipping.get("country_code")
-    logistic_name = _cheapest_logistic(vid, quantity, country_code)
+    logistic_name = _cheapest_logistic(vid, quantity, country_code)["logisticName"]
 
     token = _get_access_token()
     body = {
