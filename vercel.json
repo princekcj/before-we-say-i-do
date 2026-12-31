@@ -1,19 +1,31 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm run build:frontend",
-  "outputDirectory": "artifacts/before-we-say-i-do/dist/public",
-  "functions": {
-    "api/index.py": {
-      "maxDuration": 60,
-      "includeFiles": "artifacts/before-we-say-i-do/dist/public/index.html",
-      "excludeFiles": "{attached_assets/**,lib/**,scripts/**,**/node_modules/**,artifacts/mockup-sandbox/**,artifacts/before-we-say-i-do/src/**,artifacts/before-we-say-i-do/public/**}"
+  "services": {
+    "web": {
+      "root": ".",
+      "framework": "vite",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "pnpm run build:frontend",
+      "outputDirectory": "artifacts/before-we-say-i-do/dist/public",
+      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    },
+    "api": {
+      "root": ".",
+      "framework": "flask",
+      "entrypoint": "api/index.py",
+      "buildCommand": "pnpm install --frozen-lockfile && pnpm run build:frontend",
+      "functions": {
+        "api/index.py": {
+          "maxDuration": 60,
+          "includeFiles": "artifacts/before-we-say-i-do/dist/public/index.html",
+          "excludeFiles": "{attached_assets/**,lib/**,scripts/**,**/node_modules/**,artifacts/mockup-sandbox/**,artifacts/before-we-say-i-do/src/**,artifacts/before-we-say-i-do/public/**}"
+        }
+      }
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/store/products/(.*)", "destination": "/api/index" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/store/products/(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
   ]
 }

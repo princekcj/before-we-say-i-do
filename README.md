@@ -9,9 +9,9 @@ The Vite server proxies `/api/*` to Flask, so the browser still talks to one fro
 
 ## Deploy to Vercel
 
-`vercel.json` builds the React app as static files and runs the Flask API as one Python function (`api/index.py`).
+`vercel.json` defines two [Vercel Services](https://vercel.com/docs/services): `web` (the React app, served as static files) and `api` (Flask, via `api/index.py`).
 
-1. Import the repository in Vercel and leave the Root Directory as the repository root. The build settings come from `vercel.json`.
+1. Import the repository in Vercel and leave the Root Directory as the repository root and use the **Services** preset. The build settings come from `vercel.json`.
 2. Add a Postgres database and set its **pooled** connection string as `DATABASE_URL`. Tables are created automatically.
 3. Add the environment variables below, then deploy. Redeploy after changing any of them.
 
